@@ -1,0 +1,84 @@
+# Coursechart
+
+Coursechart is an interactive learning map for infrastructure topics such as Kubernetes, networking and distributed systems. Each subject is a **space**: a 2D map of connected topics, with core paths and optional branches, over an animated parallax starfield. Jumping between spaces plays a warp transition, and lessons can link to terms in other spaces.
+
+The core is a reusable package, so anyone can build their own course with it and bring their own lessons, components, styling, background or node design.
+
+## Run it
+
+```sh
+pnpm install
+pnpm dev        # the demo site at http://localhost:5173
+pnpm test       # content validation tests
+pnpm typecheck
+pnpm build
+```
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `packages/coursechart` | The reusable core: the `<Coursechart>` app, the map, the WebGL background, the lesson panel, progress, and the Vite plugin that loads content |
+| `apps/site` | The demo course, and the first consumer of the core |
+| `apps/site/content` | The demo course's lessons |
+
+## Writing content
+
+A course is a folder:
+
+```
+content/
+  course.yaml              # title: My Course
+  spaces/
+    kubernetes/
+      space.yaml           # title, tagline, accent colour, order
+      cluster.mdx          # one file per topic
+      pods.mdx
+```
+
+Each topic is an MDX file. Its id is `<space>/<file name>`, such as `kubernetes/pods`.
+
+```mdx
+---
+title: Pods
+summary: The smallest unit Kubernetes schedules.
+requires: [cluster]      # topics in this space that unlock it, by file name
+optional: false          # optional topics are smaller, dashed side branches
+position: [340, -60]     # where the node sits on the map, in pixels
+---
+
+Containers in a pod share one <Term to="networking/ip-addresses">IP address</Term>.
+
+<PodDiagram />
+```
+
+`<Term to="space/topic">` links to any topic, and warps to it when it's in another space. Lessons can also use any React component the site passes in, like `<PodDiagram />` above.
+
+The build checks every file and lists all problems at once: unknown fields, missing `requires` targets, requirement cycles, and `<Term>` links to topics that don't exist.
+
+## Building your own course
+
+```tsx
+// vite.config.ts
+import { coursechart } from 'coursechart/vite'
+export default defineConfig({ plugins: [coursechart({ content: 'content' })] })
+
+// main.tsx
+import { Coursechart } from 'coursechart'
+import 'coursechart/styles.css'
+import course from 'virtual:coursechart/course'
+
+<Coursechart
+  course={course}
+  components={{ PodDiagram }}   // components lessons can use
+  background={MyBackground}     // optional: replaces the starfield, or null for none
+  node={MyNode}                 // optional: replaces how topics are drawn
+  storageKey="my-course"        // where progress is saved in localStorage
+/>
+```
+
+To restyle, override the `--cc-*` CSS variables on `.cc-root` or the `cc-*` classes. A custom background receives the map camera and the warp progress as Motion values, so it can follow panning and play its own jump effect.
+
+## Deploying
+
+`.github/workflows/deploy.yml` builds the demo site and publishes it to GitHub Pages on every push to `main`. Enable it under the repository's Settings → Pages → Source: GitHub Actions.

@@ -1,0 +1,25 @@
+# Coursechart
+
+A pnpm monorepo. Read README.md for what the project is and how content works.
+
+## Structure
+
+- `packages/coursechart/src` is the reusable core. Keep it free of course-specific content: anything about Kubernetes or networking belongs in `apps/site`.
+  - `Coursechart.tsx` owns routing (`#/<space>/<topic>`), progress, the camera and the warp between spaces.
+  - `map/` draws one space: pan and zoom, nodes as HTML buttons, edges as SVG.
+  - `background/` is the default WebGL starfield. Backgrounds read the camera and warp Motion values each frame and must not re-render React per frame.
+  - `lesson/` is the lesson view, which opens out of the selected node over the map, and `<Term>`.
+  - `content/build.ts` validates content and resolves ids. It is pure, so test it directly; `vite.ts` only reads files and generates the virtual module.
+  - `styles.css` is the default theme. Classes use the `cc-` prefix and theme values are `--cc-*` variables.
+- `apps/site` is the demo course. Lesson components live in `apps/site/src/components` and are passed to `<Coursechart components>`.
+
+## Conventions
+
+- `vite.ts` runs in Node without a bundler, so its relative imports need the `.ts` extension.
+- Changing the content format means updating the Zod schemas in `content/build.ts`, its tests, and the README's content section together.
+- Public API is whatever `packages/coursechart/src/index.ts`, `vite.ts` and `client.d.ts` export. Treat changes there as breaking for other courses.
+- Animations use Motion and respect reduced motion through `MotionConfig reducedMotion="user"` and the CSS media query.
+
+## Checks
+
+Run `pnpm typecheck`, `pnpm test` and `pnpm build` from the root. For visual changes, run `pnpm dev` and look at the map, an open lesson and a space switch.

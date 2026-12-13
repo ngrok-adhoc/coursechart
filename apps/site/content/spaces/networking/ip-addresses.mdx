@@ -1,0 +1,11 @@
+---
+title: IP addresses
+summary: The numbers that identify every interface on a network.
+position: [0, 0]
+---
+
+An **IP address** identifies a network interface. IPv4 addresses are 32 bits, written as four numbers such as `10.244.1.7`.
+
+## Subnets
+
+A prefix like `10.244.0.0/16` describes a range of addresses. Kubernetes gives each node a slice of a range like this, and each <Term to="kubernetes/pods">pod</Term> takes one address from its node's slice.
