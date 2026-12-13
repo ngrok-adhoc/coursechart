@@ -1,0 +1,16 @@
+---
+title: Pods
+summary: The smallest unit Kubernetes schedules, one or more containers sharing a network and storage.
+requires: [cluster]
+position: [340, -60]
+---
+
+A **pod** wraps one or more containers that always run together on the same node.
+
+<PodDiagram />
+
+Containers in a pod share one <Term to="networking/ip-addresses">IP address</Term>, so they talk over `localhost`, and they can mount the same volumes.
+
+## Pods are disposable
+
+Kubernetes replaces pods instead of repairing them. A new pod gets a new IP, which is why you rarely address pods directly.

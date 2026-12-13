@@ -1,0 +1,5 @@
+services:
+  site:
+    command: pnpm --filter site exec vite --port $PORT --strictPort
+    portal:
+      title: Coursechart

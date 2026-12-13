@@ -1,0 +1,101 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import mdx from '@mdx-js/rollup'
+import react from '@vitejs/plugin-react'
+import remarkFrontmatter from 'remark-frontmatter'
+import type { Plugin, PluginOption } from 'vite'
+import { parse as parseYaml } from 'yaml'
+import { buildCourse, type CourseManifest, type CourseSource } from './content/build.ts'
+
+const VIRTUAL_ID = 'virtual:coursechart/course'
+const RESOLVED_ID = `\0${VIRTUAL_ID}`
+
+export interface CoursechartPluginOptions {
+  /** The content folder, relative to the Vite root. Default: `content`. */
+  content?: string
+  /** Extra options for the MDX compiler, such as more remark or rehype plugins. */
+  mdx?: Parameters<typeof mdx>[0]
+}
+
+/**
+ * Vite plugins for a coursechart site: compiles MDX lessons and serves the course as
+ * `virtual:coursechart/course`, validated when the dev server or build loads it.
+ */
+export function coursechart(options: CoursechartPluginOptions = {}): PluginOption[] {
+  let contentDir = ''
+  const content: Plugin = {
+    name: 'coursechart:content',
+    configResolved(config) {
+      contentDir = path.resolve(config.root, options.content ?? 'content')
+    },
+    resolveId(id) {
+      return id === VIRTUAL_ID ? RESOLVED_ID : undefined
+    },
+    load(id) {
+      if (id !== RESOLVED_ID) return
+      return generateModule(buildCourse(readContent(contentDir)))
+    },
+    configureServer(server) {
+      server.watcher.add(contentDir)
+      // Frontmatter shapes the map, so any content change rebuilds the course.
+      const reload = (file: string) => {
+        if (!file.startsWith(contentDir + path.sep)) return
+        const mod = server.moduleGraph.getModuleById(RESOLVED_ID)
+        if (mod) server.moduleGraph.invalidateModule(mod)
+        server.ws.send({ type: 'full-reload' })
+      }
+      server.watcher.on('add', reload).on('unlink', reload).on('change', reload)
+    },
+  }
+  const { remarkPlugins = [], ...mdxOptions } = options.mdx ?? {}
+  return [
+    { enforce: 'pre', ...mdx({ ...mdxOptions, remarkPlugins: [remarkFrontmatter, ...(remarkPlugins ?? [])] }) },
+    react(),
+    content,
+  ]
+}
+
+function readContent(dir: string): CourseSource {
+  const readYaml = (file: string): unknown => {
+    try {
+      return parseYaml(fs.readFileSync(file, 'utf8'))
+    } catch (error) {
+      throw new Error(`${file}: ${(error as Error).message}`)
+    }
+  }
+  const courseFile = path.join(dir, 'course.yaml')
+  const spacesDir = path.join(dir, 'spaces')
+  const spaces = fs
+    .readdirSync(spacesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => {
+      const spaceDir = path.join(spacesDir, entry.name)
+      const file = path.join(spaceDir, 'space.yaml')
+      const topics = fs
+        .readdirSync(spaceDir)
+        .filter((name) => name.endsWith('.mdx'))
+        .sort()
+        .map((name) => {
+          const topicFile = path.join(spaceDir, name)
+          const text = fs.readFileSync(topicFile, 'utf8')
+          const match = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/.exec(text)
+          let frontmatter: unknown
+          try {
+            frontmatter = match ? parseYaml(match[1]) : undefined
+          } catch (error) {
+            throw new Error(`${topicFile}: ${(error as Error).message}`)
+          }
+          return { file: topicFile, key: name.slice(0, -'.mdx'.length), frontmatter, body: match ? text.slice(match[0].length) : text }
+        })
+      return { id: entry.name, file, meta: fs.existsSync(file) ? readYaml(file) : undefined, topics }
+    })
+  return { file: courseFile, meta: fs.existsSync(courseFile) ? readYaml(courseFile) : undefined, spaces }
+}
+
+function generateModule(course: CourseManifest): string {
+  const spaces = course.spaces.map(({ topics, ...space }) => {
+    const items = topics.map(({ file, ...topic }) => `{ ...${JSON.stringify(topic)}, load: () => import(${JSON.stringify(file)}) }`)
+    return `{ ...${JSON.stringify(space)}, topics: [\n${items.join(',\n')}\n] }`
+  })
+  return `export default { title: ${JSON.stringify(course.title)}, spaces: [\n${spaces.join(',\n')}\n] }\n`
+}

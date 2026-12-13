@@ -1,0 +1,13 @@
+---
+title: Kubernetes
+summary: A control plane that keeps a fleet of machines running the workloads you declare.
+position: [0, 0]
+---
+
+Kubernetes runs your containers across many machines, called **nodes**. You describe the state you want, and the **control plane** works continuously to make reality match it.
+
+## Desired state
+
+You never tell Kubernetes "start this container". You write down "three copies of this app should exist" and it reconciles, restarting or rescheduling whatever drifts.
+
+Every machine needs an address so the control plane can reach it. That's <Term to="networking/ip-addresses">IP addressing</Term>.

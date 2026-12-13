@@ -1,0 +1,58 @@
+import type { MotionValue } from 'motion/react'
+import type { MDXComponents, MDXContent } from 'mdx/types'
+
+export type { MDXComponents }
+
+export type TopicState = 'locked' | 'available' | 'completed'
+
+export interface Topic {
+  /** Unique across the course: `<space>/<file name>`, such as `kubernetes/pods`. */
+  id: string
+  space: string
+  title: string
+  summary: string
+  /** Ids of topics in the same space that unlock this one. */
+  requires: string[]
+  optional: boolean
+  /** Where the node sits on its space's map, in map pixels. */
+  position: { x: number; y: number }
+  load: () => Promise<{ default: MDXContent }>
+}
+
+export interface Space {
+  id: string
+  title: string
+  tagline: string
+  accent?: string
+  topics: Topic[]
+}
+
+export interface Course {
+  title: string
+  spaces: Space[]
+}
+
+/** The map camera: the map point at the screen centre, the zoom, and the viewport size. */
+export interface Camera {
+  x: MotionValue<number>
+  y: MotionValue<number>
+  zoom: MotionValue<number>
+  width: MotionValue<number>
+  height: MotionValue<number>
+}
+
+/** Props for a background component, which draws behind the map. */
+export interface BackgroundProps {
+  camera: Camera
+  /** 0 at rest, rising to 1 during a jump between spaces. */
+  warp: MotionValue<number>
+  /** The current space's accent colour. */
+  accent: string
+}
+
+/** Props for a node component, which draws one topic on the map. */
+export interface NodeProps {
+  topic: Topic
+  state: TopicState
+  selected: boolean
+}
