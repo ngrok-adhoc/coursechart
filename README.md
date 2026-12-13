@@ -79,6 +79,6 @@ import course from 'virtual:coursechart/course'
 
 To restyle, override the `--cc-*` CSS variables on `.cc-root` or the `cc-*` classes. A custom background receives the map camera and the warp progress as Motion values, so it can follow panning and play its own jump effect.
 
-## Deploying
+## CI
 
-`.github/workflows/deploy.yml` builds the demo site and publishes it to GitHub Pages on every push to `main`. Enable it under the repository's Settings → Pages → Source: GitHub Actions.
+`.github/workflows/ci.yml` runs typecheck, tests and the build on every push to `main` and on pull requests. `pnpm build` writes the demo site to `apps/site/dist` as static files, so any static host can serve it.
