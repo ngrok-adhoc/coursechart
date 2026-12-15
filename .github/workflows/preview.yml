@@ -1,0 +1,41 @@
+name: Preview
+
+# Commenting /preview on a pull request deploys a ngrok ship preview of it.
+# The ship workflow skips pull request builds on their first attempt, so this
+# re-runs the ship run for the PR's latest commit. The re-run is still a
+# pull_request run, which ship deploys as the PR's preview.
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  preview:
+    if: >-
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/preview') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run the ship workflow for the PR's head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+        run: |
+          head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          run=$(gh run list --workflow ngrok-ship-ngrok-adhoc-coursechart.yml --event pull_request \
+            --commit "$head" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then
+            echo "::error::no ngrok ship run for $head yet. Wait for it to start, then comment /preview again."
+            exit 1
+          fi
+          # A run that is still going cannot be re-run.
+          gh run watch "$run" > /dev/null || true
+          gh run rerun "$run"
+          echo "re-ran ngrok ship run $run for $head"

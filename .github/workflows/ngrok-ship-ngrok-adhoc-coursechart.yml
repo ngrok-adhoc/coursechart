@@ -2,6 +2,10 @@
 # template changes. To take over the file and stop those pull requests, add
 # the line "# ngrok-ship: pipeline-updates disabled" anywhere in it.
 # This app is deployed on ngrok Ship (https://ngrok.com/ship).
+#
+# ngrok-ship: pipeline-updates disabled
+# PR previews run only on request: a pull request run skips the build on its
+# first attempt, and commenting /preview on the PR re-runs it (preview.yml).
 
 name: "ngrok ship (ngrok-adhoc-coursechart)"
 
@@ -19,8 +23,9 @@ permissions:
 jobs:
   build:
     # A pull request from a fork gets no OIDC token, so Ship cannot serve
-    # its build config. Skip the job instead of failing it.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # its build config. Skip the job instead of failing it. A pull request
+    # builds only when its run is re-run, which /preview does.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt > 1)
     runs-on: ubuntu-latest
     steps:
       # On a pull request, this checks out GitHub's merge of the PR into its
