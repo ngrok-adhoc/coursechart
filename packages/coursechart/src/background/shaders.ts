@@ -11,6 +11,8 @@ uniform vec2 u_cam;      // map point at the screen centre, in map pixels
 uniform float u_zoom;
 uniform vec2 u_pointer;  // -1..1
 uniform float u_warp;    // 0..1
+uniform float u_arrive;  // 0 while leaving a space, 1 while arriving in the next
+uniform float u_travel;  // distance flown, only ever grows
 uniform vec3 u_accent;
 uniform float u_dpr;
 
@@ -42,7 +44,10 @@ float fbm(vec2 p) {
 // One layer of stars. depth 0 is infinitely far, 1 moves with the map.
 vec3 starLayer(vec2 p, vec2 dir, float depth, float cell, float density, float seed) {
   float scale = 1.0 + (u_zoom - 1.0) * depth;
-  scale *= 1.0 + u_warp * u_warp * depth * 5.0;
+  // Stars spread outward as the warp leaves, then arrive bunched up and spread out to rest,
+  // so they move away from the centre the whole way.
+  float spread = 1.0 + u_warp * u_warp * depth * 5.0;
+  scale *= mix(spread, 1.0 / spread, u_arrive);
   vec2 q = (p + u_pointer * 40.0 * depth * u_dpr) / scale + u_cam * u_dpr * depth;
   vec2 g = q / (cell * u_dpr);
   vec2 id = floor(g);
@@ -69,6 +74,24 @@ vec3 starLayer(vec2 p, vec2 dir, float depth, float cell, float density, float s
     }
   }
   return col;
+}
+
+// Hyperspace: thin streaks flying out from the centre, one per angular lane. They follow
+// u_travel, so they keep flying outward through the switch between spaces.
+vec3 hyperspace(vec2 p) {
+  float lanes = 260.0;
+  float g = (atan(p.y, p.x) * 0.15915494 + 0.5) * lanes;
+  float lane = floor(g);
+  float h = hash21(vec2(lane, 7.3));
+  float r = length(p) / length(u_res) * 2.0; // 0 at the centre, 1 at the corners
+  float head = fract(hash21(vec2(lane, 1.9)) + u_travel * (0.35 + 0.65 * h));
+  head *= head * 1.4; // perspective: streaks speed up as they near the edges
+  float len = head * (0.2 + 0.5 * u_warp);
+  float tail = clamp((r - head + len) / len, 0.0, 1.0) * step(r, head);
+  float perp = (fract(g) - mix(0.25, 0.75, hash21(vec2(lane, 4.1)))) * 6.2831853 * length(p) / lanes;
+  float width = mix(0.5, 1.3, h) * u_dpr * (0.6 + head);
+  float b = tail * tail * exp(-perp * perp / (width * width)) * step(h, 0.6) * smoothstep(0.02, 0.15, r);
+  return mix(vec3(0.75, 0.85, 1.0), u_accent, 0.5 * hash21(vec2(lane, 9.2))) * b * 1.6;
 }
 
 vec3 shootingStar(vec2 p) {
@@ -102,14 +125,18 @@ void main() {
   nebula += vec3(0.18, 0.06, 0.28) * smoothstep(0.55, 0.95, fbm(n * 1.3 + 40.0)) * 0.6;
 
   vec3 col = vec3(0.012, 0.015, 0.035) + nebula * 0.9;
-  col += starLayer(p, dir, 0.06, 55.0, 0.32, 11.0);
-  col += starLayer(p, dir, 0.18, 95.0, 0.28, 23.0);
-  col += starLayer(p, dir, 0.42, 160.0, 0.22, 37.0);
+  // The star layers jump between their leaving and arriving shapes at the switch, so they dim
+  // there and the hyperspace streaks carry the motion.
+  float stars = 1.0 - 0.9 * smoothstep(0.7, 1.0, u_warp);
+  col += starLayer(p, dir, 0.06, 55.0, 0.32, 11.0) * stars;
+  col += starLayer(p, dir, 0.18, 95.0, 0.28, 23.0) * stars;
+  col += starLayer(p, dir, 0.42, 160.0, 0.22, 37.0) * stars;
+  if (u_warp > 0.0) col += hyperspace(p) * smoothstep(0.15, 0.7, u_warp);
   col += shootingStar(p);
 
   // The jump between spaces: a bright core and a flash at the peak.
   col += u_accent * u_warp * u_warp * 0.35 * exp(-length(p / u_res) * 4.0);
-  col += vec3(0.6, 0.75, 1.0) * smoothstep(0.85, 1.0, u_warp) * 0.25;
+  col += mix(vec3(0.6, 0.75, 1.0), u_accent, 0.5) * smoothstep(0.85, 1.0, u_warp) * 0.12;
 
   col *= mix(0.55, 1.0, vignette);
   col = 1.0 - exp(-col * 1.25);

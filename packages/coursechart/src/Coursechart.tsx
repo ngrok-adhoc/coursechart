@@ -1,4 +1,4 @@
-import { AnimatePresence, animate, motion, MotionConfig, useMotionValue } from 'motion/react'
+import { AnimatePresence, animate, motion, MotionConfig, useMotionValue, useReducedMotion, useTransform } from 'motion/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import { StarfieldBackground } from './background/StarfieldBackground'
 import { CoursechartContext, type CoursechartContextValue } from './context'
@@ -51,21 +51,44 @@ export function Coursechart({ course, components, background: Background = Starf
   }
   const cameraRef = useRef(camera).current
   const warp = useMotionValue(0)
+  const arriving = useMotionValue(false)
+  const reducedMotion = useReducedMotion()
 
+  // The jump accelerates out of the current space, switches spaces at full speed, and decelerates
+  // into the next one. Both halves move forward: the old map flies past, the new one comes from afar.
   useEffect(() => {
-    if (target.id === shownId) return
-    let live = true
-    const out = animate(warp, 1, { duration: 0.75, ease: [0.55, 0, 0.9, 0.35] })
-    out.then(() => {
-      if (!live) return
+    if (target.id === shownId) {
+      // Arrive, or settle back if the jump was cancelled before the switch.
+      if (warp.get() === 0) return
+      const settle = animate(warp, 0, { duration: 1.25, ease: [0.05, 0.6, 0.2, 1] })
+      return () => settle.stop()
+    }
+    if (reducedMotion) {
       setShownId(target.id)
-      animate(warp, 0, { duration: 1.4, ease: [0.1, 0.7, 0.25, 1] })
+      return
+    }
+    let live = true
+    arriving.set(false)
+    const depart = animate(warp, 1, { duration: 0.7, ease: [0.55, 0, 0.9, 0.35] })
+    depart.then(() => {
+      if (!live) return
+      arriving.set(true)
+      setShownId(target.id)
     })
     return () => {
       live = false
-      out.stop()
+      depart.stop()
     }
-  }, [target.id, shownId, warp])
+  }, [target.id, shownId, warp, arriving, reducedMotion])
+
+  const mapScale = useTransform(() => {
+    const w = warp.get()
+    return arriving.get() ? 1 / (1 + 1.6 * w) : 1 + 1.8 * w * w
+  })
+  const mapOpacity = useTransform(() => {
+    const w = warp.get()
+    return 1 - (arriving.get() ? smoothstep(0.1, 0.8, w) : smoothstep(0.25, 0.85, w))
+  })
 
   const root = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -99,12 +122,12 @@ export function Coursechart({ course, components, background: Background = Starf
         <div ref={root} className="cc-root" style={{ '--cc-accent': shownAccent } as CSSProperties}>
           {Background && (
             <div className="cc-background">
-              <Background camera={cameraRef} warp={warp} accent={accent} />
+              <Background camera={cameraRef} warp={warp} arriving={arriving} accent={accent} />
             </div>
           )}
-          <AnimatePresence mode="wait">
+          <motion.div className="cc-map-layer" style={{ scale: mapScale, opacity: mapOpacity }}>
             <SpaceMap key={shown.id} space={shown} camera={cameraRef} node={node} selected={selected} />
-          </AnimatePresence>
+          </motion.div>
           <header className="cc-topbar">
             <div className="cc-brand">{course.title}</div>
             <nav className="cc-spaces" aria-label="Spaces">
@@ -141,4 +164,9 @@ export function Coursechart({ course, components, background: Background = Starf
       </CoursechartContext.Provider>
     </MotionConfig>
   )
+}
+
+const smoothstep = (from: number, to: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - from) / (to - from)))
+  return t * t * (3 - 2 * t)
 }

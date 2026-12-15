@@ -6,7 +6,7 @@ import { fragmentShader, vertexShader } from './shaders'
  * The default background: one WebGL canvas drawing a parallax starfield, nebula, shooting
  * stars and the warp between spaces. It reads the camera each frame, so it never re-renders.
  */
-export function StarfieldBackground({ camera, warp, accent }: BackgroundProps) {
+export function StarfieldBackground({ camera, warp, arriving, accent }: BackgroundProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const accentRef = useRef(accent)
   accentRef.current = accent
@@ -33,6 +33,8 @@ export function StarfieldBackground({ camera, warp, accent }: BackgroundProps) {
       zoom: u('u_zoom'),
       pointer: u('u_pointer'),
       warp: u('u_warp'),
+      arrive: u('u_arrive'),
+      travel: u('u_travel'),
       accent: u('u_accent'),
       dpr: u('u_dpr'),
     }
@@ -45,6 +47,8 @@ export function StarfieldBackground({ camera, warp, accent }: BackgroundProps) {
     addEventListener('pointermove', onPointer)
 
     const color = hexToRgb(accentRef.current)
+    // How far the warp has flown. It only grows, so streaks never fly backwards.
+    let travel = 0
     let frame = 0
     let last = performance.now()
     const start = last
@@ -71,7 +75,11 @@ export function StarfieldBackground({ camera, warp, accent }: BackgroundProps) {
       gl.uniform2f(uniforms.cam, camera.x.get(), camera.y.get())
       gl.uniform1f(uniforms.zoom, camera.zoom.get())
       gl.uniform2f(uniforms.pointer, pointer.x, pointer.y)
-      gl.uniform1f(uniforms.warp, warp.get())
+      const w = warp.get()
+      travel += dt * w * 3
+      gl.uniform1f(uniforms.warp, w)
+      gl.uniform1f(uniforms.arrive, arriving.get() ? 1 : 0)
+      gl.uniform1f(uniforms.travel, travel % 1000)
       gl.uniform3f(uniforms.accent, color[0], color[1], color[2])
       gl.uniform1f(uniforms.dpr, dpr)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -85,7 +93,7 @@ export function StarfieldBackground({ camera, warp, accent }: BackgroundProps) {
       gl.deleteBuffer(buffer)
       gl.deleteProgram(program)
     }
-  }, [camera, warp])
+  }, [camera, warp, arriving])
 
   return <canvas ref={canvasRef} className="cc-starfield" aria-hidden />
 }
