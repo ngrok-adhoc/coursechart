@@ -1,9 +1,11 @@
-import { AnimatePresence, animate, motion, MotionConfig, useMotionValue } from 'motion/react'
+import { AnimatePresence, animate, MotionConfig, useMotionValue } from 'motion/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from 'react'
 import { StarfieldBackground } from './background/StarfieldBackground'
 import { CoursechartContext, type CoursechartContextValue } from './context'
 import { LessonView } from './lesson/LessonView'
 import { DefaultNode } from './map/DefaultNode'
+import { ChapterSidebar } from './nav/ChapterSidebar'
+import { CourseMenu } from './nav/CourseMenu'
 import { SpaceMap } from './map/SpaceMap'
 import { useProgress } from './progress'
 import type { BackgroundProps, Camera, Course, MDXComponents, NodeProps, Topic, TopicState } from './types'
@@ -23,7 +25,7 @@ export interface CoursechartProps {
 const DEFAULT_ACCENT = '#6aa8ff'
 const readRoute = () => decodeURIComponent(location.hash.replace(/^#\/?/, ''))
 
-/** The whole app: space switcher, map, lesson view and background. Routes with `#/<space>/<topic>`. */
+/** The whole app: course menu, chapters sidebar, map, lesson view and background. Routes with `#/<space>/<topic>`; `#/` opens the course menu. */
 export function Coursechart({ course, components, background: Background = StarfieldBackground, node = DefaultNode, storageKey = 'coursechart:progress' }: CoursechartProps) {
   const [route, setRoute] = useState(readRoute)
   useEffect(() => {
@@ -34,12 +36,21 @@ export function Coursechart({ course, components, background: Background = Starf
 
   const topics = useMemo(() => new Map(course.spaces.flatMap((s) => s.topics.map((t) => [t.id, t] as const))), [course])
   const [routeSpace, routeTopic] = route.split('/')
-  const target = course.spaces.find((s) => s.id === routeSpace) ?? course.spaces[0]
   const { completed, toggle } = useProgress(storageKey)
 
-  // The space on screen trails the route while the warp plays.
-  const [shownId, setShownId] = useState(target.id)
-  const shown = course.spaces.find((s) => s.id === shownId) ?? target
+  // `#/` opens the course menu over the space last on screen. The space on screen trails the route while the warp plays.
+  const menu = !routeSpace
+  const lastKey = `${storageKey}:last-space`
+  const [lastId] = useState(() => localStorage.getItem(lastKey) ?? undefined)
+  const [shownId, setShownId] = useState(() => (course.spaces.find((s) => s.id === (routeSpace || lastId)) ?? course.spaces[0]).id)
+  const shown = course.spaces.find((s) => s.id === shownId) ?? course.spaces[0]
+  const target = course.spaces.find((s) => s.id === routeSpace) ?? (menu ? shown : course.spaces[0])
+  const [visitedId, setVisitedId] = useState(lastId)
+  useEffect(() => {
+    if (menu) return
+    localStorage.setItem(lastKey, target.id)
+    setVisitedId(target.id)
+  }, [menu, lastKey, target.id])
   const selected = routeTopic && target.id === shown.id ? topics.get(`${shown.id}/${routeTopic}`) : undefined
 
   const camera: Camera = {
@@ -105,32 +116,9 @@ export function Coursechart({ course, components, background: Background = Starf
           <AnimatePresence mode="wait">
             <SpaceMap key={shown.id} space={shown} camera={cameraRef} node={node} selected={selected} />
           </AnimatePresence>
-          <header className="cc-topbar">
-            <div className="cc-brand">{course.title}</div>
-            <nav className="cc-spaces" aria-label="Spaces">
-              {course.spaces.map((space) => {
-                const done = space.topics.filter((t) => completed.has(t.id)).length
-                const active = space.id === target.id
-                return (
-                  <button
-                    key={space.id}
-                    type="button"
-                    className={`cc-space-tab${active ? ' is-active' : ''}`}
-                    style={space.accent ? ({ '--cc-tab-accent': space.accent } as CSSProperties) : undefined}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => go(space.id)}
-                  >
-                    {active && <motion.span layoutId="cc-tab-indicator" className="cc-tab-indicator" transition={{ type: 'spring', stiffness: 380, damping: 32 }} />}
-                    <span className="cc-tab-title">{space.title}</span>
-                    <span className="cc-tab-progress">
-                      {done}/{space.topics.length}
-                    </span>
-                  </button>
-                )
-              })}
-            </nav>
-          </header>
+          <ChapterSidebar current={target} selected={selected} storageKey={`${storageKey}:sidebar`} />
           <AnimatePresence mode="wait">
+            {menu && <CourseMenu key="menu" lastSpaceId={visitedId} onClose={close} />}
             {selected && <LessonView key={selected.id} topic={selected} components={components} onToggleComplete={() => toggle(selected.id)} onClose={close} />}
           </AnimatePresence>
           <div className="cc-hint">

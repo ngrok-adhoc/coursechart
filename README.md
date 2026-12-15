@@ -2,6 +2,8 @@
 
 Coursechart is an interactive learning map for infrastructure topics such as Kubernetes, networking and distributed systems. Each subject is a **space**: a 2D map of connected topics, with core paths and optional branches, over an animated parallax starfield. Jumping between spaces plays a warp transition, and lessons can link to terms in other spaces.
 
+The course menu (`#/`) shows every space as a card with its progress and next topic. A sidebar on the left starts as a rail of space icons and expands into chapters, listing the current space's topics in learning order. Both are built from the content, so they grow as you add spaces.
+
 The core is a reusable package, so anyone can build their own course with it and bring their own lessons, components, styling, background or node design.
 
 ## Run it
