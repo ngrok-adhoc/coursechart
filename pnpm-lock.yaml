@@ -183,7 +183,11 @@ settings:
 
 importers:
 
-  .: {}
+  .:
+    devDependencies:
+      vite:
+        specifier: ^8.4.2
+        version: 8.4.2(@types/node@26.6.12)(yaml@2.9.1)
 
   apps/site:
     dependencies:

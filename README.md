@@ -79,6 +79,8 @@ import course from 'virtual:coursechart/course'
 
 To restyle, override the `--cc-*` CSS variables on `.cc-root` or the `cc-*` classes. A custom background receives the map camera and the warp progress as Motion values, so it can follow panning and play its own jump effect.
 
-## CI
+## CI and deploying
 
-`.github/workflows/ci.yml` runs typecheck, tests and the build on every push to `main` and on pull requests. `pnpm build` writes the demo site to `apps/site/dist` as static files, so any static host can serve it.
+`.github/workflows/ci.yml` runs typecheck, tests and the build on every push to `main` and on pull requests.
+
+`pnpm build` writes the demo site to `dist/` at the repo root as static files. ngrok ship builds the repo with Railpack, which sees the root `vite build` script, builds `dist/` and serves it with Caddy. It needs no start command or extra settings, so keep the root build script running `vite build` and the output in `dist/`.
