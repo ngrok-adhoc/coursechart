@@ -65,6 +65,13 @@ spec:
           readOnly: true
 ```
 
+Save it as `pod.yaml`, send it to the cluster, and watch it start:
+
+```sh
+kubectl apply -f pod.yaml
+kubectl get pod web --watch
+```
+
 The `spec` is your desired state. The control plane picks a node, and that node's **kubelet**, the agent that runs on every node, pulls the images and starts the containers.
 
 ## One container or several

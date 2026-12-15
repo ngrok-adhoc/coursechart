@@ -8,6 +8,21 @@
   --cc-border: rgba(150, 175, 255, 0.14);
   --cc-font: 'Inter', system-ui, sans-serif;
   --cc-mono: 'JetBrains Mono', ui-monospace, monospace;
+  /* Code block colours. Lessons are highlighted at build time with these as the token colours. */
+  --cc-code-foreground: #d4dcf7;
+  --cc-code-background: rgba(2, 4, 14, 0.6);
+  --cc-code-token-keyword: #c29bff;
+  --cc-code-token-string: #8ee6c4;
+  --cc-code-token-string-expression: #7cc4ff;
+  --cc-code-token-constant: #ffc27a;
+  --cc-code-token-parameter: #ff9eb8;
+  --cc-code-token-function: #7cc4ff;
+  --cc-code-token-punctuation: #6f7aa3;
+  --cc-code-token-comment: #5d6890;
+  --cc-code-token-link: #8ee6c4;
+  --cc-code-token-inserted: #8ee6c4;
+  --cc-code-token-deleted: #ff8a9a;
+  --cc-code-token-changed: #ffc27a;
   position: fixed;
   inset: 0;
   overflow: hidden;
@@ -1116,18 +1131,76 @@
   border-radius: 5px;
   background: rgba(140, 160, 255, 0.1);
 }
-.cc-lesson pre {
+.cc-code {
+  position: relative;
   margin: 0 0 1.2em;
-  padding: 16px 18px;
   border-radius: 12px;
-  background: rgba(0, 0, 0, 0.4);
   border: 1px solid var(--cc-border);
+  background: var(--cc-code-background);
+  overflow: hidden;
+}
+.cc-code::before {
+  /* A thin accent glow along the top edge, like the figure frames. */
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--cc-accent) 60%, transparent), transparent);
+}
+.cc-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px 6px 16px;
+  border-bottom: 1px solid var(--cc-border);
+  background: rgba(140, 160, 255, 0.04);
+  font-family: var(--cc-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cc-muted);
+}
+.cc-code-copy {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  color: var(--cc-muted);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.cc-code-copy:hover,
+.cc-code-copy:focus-visible {
+  color: var(--cc-text);
+  background: rgba(140, 160, 255, 0.1);
+  border-color: var(--cc-border);
+  outline: none;
+}
+.cc-code-copy.is-copied {
+  color: var(--cc-code-token-string);
+  border-color: color-mix(in srgb, var(--cc-code-token-string) 35%, transparent);
+}
+.cc-lesson pre {
+  margin: 0;
+  padding: 14px 18px 16px;
+  background: none !important;
   overflow-x: auto;
-  font-size: 14px;
-  line-height: 1.55;
+  font-family: var(--cc-mono);
+  font-size: 13.5px;
+  line-height: 1.6;
+  tab-size: 2;
+}
+.cc-lesson pre:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--cc-accent) 60%, transparent);
+  outline-offset: -1px;
 }
 .cc-lesson pre code {
   padding: 0;
+  font-size: inherit;
   background: none;
 }
 .cc-lesson table {
