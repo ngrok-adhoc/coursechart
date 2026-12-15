@@ -89,6 +89,26 @@
 .cc-edge--lit .cc-edge-flow {
   opacity: 0.85;
 }
+.cc-arrow path {
+  fill: none;
+  stroke: var(--cc-accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cc-edge--far {
+  opacity: 0.45;
+}
+.cc-edge--related .cc-edge-line {
+  stroke: color-mix(in srgb, var(--cc-accent) 40%, #b9c2e8);
+  stroke-width: 2.2;
+  stroke-dasharray: 0.1 7;
+  opacity: 0.6;
+}
+.cc-edge--related.cc-edge--lit .cc-edge-line {
+  stroke: var(--cc-accent);
+  opacity: 0.9;
+}
 .cc-edge--optional .cc-edge-line {
   stroke-dasharray: 4 7;
 }
@@ -147,7 +167,7 @@
   border: 1px solid color-mix(in srgb, var(--cc-accent) 30%, transparent);
   opacity: 0;
 }
-.cc-node--suggested .cc-node-core::before {
+.cc-node--next .cc-node-core::before {
   animation: cc-pulse 3.2s ease-out infinite;
 }
 .cc-node-ring {
@@ -190,6 +210,26 @@
 }
 .cc-node--optional .cc-node-core {
   border-style: dashed;
+}
+/* Further-out topics rest dimmer, so finished topics and next steps stand out, and wake up on hover. */
+.cc-node--further .cc-node-core {
+  filter: saturate(0.35) brightness(0.62);
+  box-shadow: 0 0 14px -6px color-mix(in srgb, var(--cc-accent) 50%, transparent);
+}
+.cc-node--further .cc-node-ring {
+  opacity: 0.45;
+}
+.cc-node--further .cc-node-label {
+  color: color-mix(in srgb, var(--cc-text) 62%, transparent);
+  transition: color 0.3s;
+}
+.cc-node-anchor:hover .cc-node--further .cc-node-core,
+.cc-node-anchor:focus-visible .cc-node--further .cc-node-core {
+  filter: none;
+}
+.cc-node-anchor:hover .cc-node--further .cc-node-label,
+.cc-node-anchor:focus-visible .cc-node--further .cc-node-label {
+  color: var(--cc-text);
 }
 .cc-node--completed .cc-node-core {
   background: radial-gradient(circle at 50% 40%, var(--cc-accent) 0%, color-mix(in srgb, var(--cc-accent) 30%, #070a18) 75%);
@@ -455,13 +495,13 @@
   background: var(--cc-space-accent);
   box-shadow: 0 0 8px var(--cc-space-accent);
 }
-.cc-outline-topic--suggested .cc-outline-dot {
+.cc-outline-topic--next .cc-outline-dot {
   box-shadow: 0 0 8px -1px var(--cc-space-accent);
 }
-.cc-outline-topic--new {
+.cc-outline-topic--further {
   color: var(--cc-muted) !important;
 }
-.cc-outline-topic--new .cc-outline-dot {
+.cc-outline-topic--further .cc-outline-dot {
   border-color: var(--cc-muted);
   opacity: 0.6;
 }
@@ -633,6 +673,8 @@
   bottom: 16px;
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 16px;
   font-size: 12px;
   color: var(--cc-muted);
   pointer-events: none;
@@ -641,7 +683,58 @@
 .cc-root:has(.cc-sidebar.is-open) .cc-hint {
   left: calc(var(--cc-sidebar) + 32px);
 }
+.cc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 16px;
+  font-family: var(--cc-mono);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.cc-legend span {
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cc-key {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--cc-accent);
+}
+.cc-key--completed {
+  background: var(--cc-accent);
+  box-shadow: 0 0 8px var(--cc-accent);
+}
+.cc-key--next {
+  background: color-mix(in srgb, var(--cc-accent) 30%, #070a18);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cc-accent) 22%, transparent);
+}
+.cc-key--further {
+  border-color: color-mix(in srgb, var(--cc-accent) 30%, #6b7390);
+  opacity: 0.7;
+}
+.cc-key-line {
+  width: 22px;
+  height: 8px;
+  overflow: visible;
+}
+.cc-key-line path {
+  fill: none;
+  stroke: var(--cc-accent);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cc-key-line--related path {
+  stroke-width: 2;
+  stroke-dasharray: 0.1 4.5;
+}
 .cc-hint-keys {
+  white-space: nowrap;
   font-family: var(--cc-mono);
   font-size: 11px;
 }
@@ -850,6 +943,10 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--cc-muted);
+}
+.cc-foundations + .cc-related {
+  border-top: 0;
+  padding-top: 0;
 }
 .cc-foundation {
   display: inline-flex;
@@ -1289,6 +1386,9 @@
   }
   .cc-figure-body {
     padding: 12px;
+  }
+  .cc-hint > span {
+    display: none;
   }
 }
 

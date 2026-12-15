@@ -1,0 +1,21 @@
+---
+title: Deployments
+summary: Keep a set number of identical pods running, and roll out new versions gradually.
+builds_on: [pods]
+position: [680, -190]
+---
+
+A **Deployment** describes the pods you want, such as three copies of `web:1.4`, and Kubernetes keeps that many running. If a node dies, it starts replacements elsewhere.
+
+Change the image to `web:1.5` and the Deployment rolls it out a few pods at a time, so the app stays up, and you can roll back if the new version misbehaves.
+
+```yaml
+kind: Deployment
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: web
+          image: web:1.5
+```

@@ -36,6 +36,7 @@ describe('buildCourse', () => {
           meta: { title: 'Kubernetes', order: 1 },
           topics: [
             topic('kubernetes', 'cluster', { title: 'Cluster', position: [0, 0] }),
+            topic('kubernetes', 'sidecars', { title: 'Sidecars', related: ['pods'], position: [0, 0] }),
             topic(
               'kubernetes',
               'pods',
@@ -48,17 +49,19 @@ describe('buildCourse', () => {
     })
     expect(course.title).toBe('Infra')
     expect(course.spaces.map((s) => s.id)).toEqual(['kubernetes', 'networking'])
-    const pods = course.spaces[0].topics[1]
+    const [cluster, sidecars, pods] = course.spaces[0].topics
     expect(pods).toMatchObject({
       id: 'kubernetes/pods',
       buildsOn: ['kubernetes/cluster'],
+      related: ['kubernetes/sidecars'],
       position: { x: 300, y: -40 },
       optional: false,
       sources: [{ title: 'Pods', url: 'https://kubernetes.io/docs/concepts/workloads/pods/' }],
       sections: ['What a pod is', 'Lifecycle'],
       minutes: 1,
     })
-    expect(course.spaces[0].topics[0]).toMatchObject({ sources: [], sections: [] })
+    expect(cluster).toMatchObject({ sources: [], sections: [], related: [] })
+    expect(sidecars.related).toEqual(['kubernetes/pods'])
   })
 
   it('reports every broken reference, cycle and typo at once', () => {
@@ -84,13 +87,16 @@ describe('buildCourse', () => {
               ],
             }),
             topic('kubernetes', 'f', { title: 'F', position: [0, 0], sources: [{ title: 'Local', url: 'file:///etc/passwd' }] }),
+            topic('kubernetes', 'g', { title: 'G', builds_on: ['a'], related: ['a', 'gone'], position: [0, 0] }),
           ],
         },
         { id: 'networking', file: 'spaces/networking/space.yaml', meta: undefined, topics: [] },
       ],
     })
-    expect(problems).toHaveLength(8)
+    expect(problems).toHaveLength(10)
     expect(problems.join('\n')).toContain('kubernetes has no nope.mdx')
+    expect(problems.join('\n')).toContain('g.mdx: "a" is in both builds_on and related')
+    expect(problems.join('\n')).toContain('g.mdx: related "gone", but kubernetes has no gone.mdx')
     expect(problems.join('\n')).toContain('builds_on "networking/dns", but builds_on only lists topics in the same space')
     expect(problems.join('\n')).toContain('<Term to="networking/dns"> points to a topic that does not exist')
     expect(problems.join('\n')).toContain('builds_on cycle kubernetes/a → kubernetes/b → kubernetes/a')

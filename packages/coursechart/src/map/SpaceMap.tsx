@@ -96,14 +96,26 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
             <filter id="cc-edge-glow" x="-50%" y="-50%" width="200%" height="200%">
               <feGaussianBlur stdDeviation="3" />
             </filter>
+            <marker id="cc-arrow" className="cc-arrow" viewBox="0 0 12 12" refX="6" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto">
+              <path d="M3 1.5L8.5 6L3 10.5" />
+            </marker>
           </defs>
-          {space.topics.flatMap((topic, i) =>
-            topic.buildsOn.map((id) => {
+          {space.topics.flatMap((topic, i) => [
+            ...topic.buildsOn.map((id) => {
               const from = byId.get(id)!
               const lit = stateOf(from) === 'completed'
-              return <Edge key={`${id}>${topic.id}`} from={from} to={topic} lit={lit} delay={0.2 + i * 0.12} />
+              return <Edge key={`${id}>${topic.id}`} from={from} to={topic} lit={lit} far={!lit && stateOf(topic) === 'further'} delay={0.2 + i * 0.12} />
             }),
-          )}
+            // Related goes both ways, so draw each pair once.
+            ...topic.related
+              .filter((id) => id < topic.id)
+              .map((id) => {
+                const other = byId.get(id)!
+                const lit = stateOf(other) === 'completed' || stateOf(topic) === 'completed'
+                const far = stateOf(other) === 'further' && stateOf(topic) === 'further'
+                return <Edge key={`${id}~${topic.id}`} from={other} to={topic} related lit={lit} far={far} delay={0.2 + i * 0.12} />
+              }),
+          ])}
         </svg>
         {space.topics.map((topic, i) => (
           <motion.button
@@ -115,7 +127,7 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
             animate={{ opacity: 1, scale: 1, transition: { delay: 0.25 + i * 0.1, type: 'spring', stiffness: 220, damping: 18 } }}
             whileHover={{ scale: 1.08 }}
             whileTap={{ scale: 0.96 }}
-            aria-label={[topic.title, stateOf(topic) !== 'new' && stateOf(topic), topic.optional && 'optional'].filter(Boolean).join(', ')}
+            aria-label={[topic.title, { completed: 'finished', next: 'up next', further: 'further out' }[stateOf(topic)], topic.optional && 'optional'].filter(Boolean).join(', ')}
             onClick={() => go(topic.id)}
           >
             <Node topic={topic} state={stateOf(topic)} selected={selected?.id === topic.id} />
@@ -126,17 +138,38 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
   )
 }
 
-function Edge({ from, to, lit, delay }: { from: Topic; to: Topic; lit: boolean; delay: number }) {
+interface EdgeProps {
+  from: Topic
+  to: Topic
+  /** Undirected and dotted, instead of a builds-on arrow from `from` to `to`. */
+  related?: boolean
+  lit: boolean
+  far: boolean
+  delay: number
+}
+
+function Edge({ from, to, related, lit, far, delay }: EdgeProps) {
   const { x: x1, y: y1 } = from.position
   const { x: x2, y: y2 } = to.position
   const bend = (x2 - x1) * 0.5
-  const d = `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`
-  const className = `cc-edge${lit ? ' cc-edge--lit' : ''}${to.optional ? ' cc-edge--optional' : ''}`
+  // The curve, split at its midpoint so the arrow marker can sit there.
+  const [ax, bx, cx] = [x1 + bend / 2, (x1 + bend + x2 - bend) / 2, x2 - bend / 2]
+  const [ay, cy] = [y1, y2]
+  const [mx, my] = [(x1 + 3 * (x1 + bend) + 3 * (x2 - bend) + x2) / 8, (y1 + y2) / 2]
+  const d = `M ${x1} ${y1} C ${ax} ${ay}, ${(ax + bx) / 2} ${(ay + my) / 2}, ${mx} ${my} C ${(bx + cx) / 2} ${(my + cy) / 2}, ${cx} ${cy}, ${x2} ${y2}`
+  const className = `cc-edge${related ? ' cc-edge--related' : ''}${lit ? ' cc-edge--lit' : ''}${far ? ' cc-edge--far' : ''}${to.optional ? ' cc-edge--optional' : ''}`
+  if (related) {
+    return (
+      <g className={className}>
+        <motion.path className="cc-edge-line" d={d} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: delay + 0.3, duration: 0.8 }} />
+      </g>
+    )
+  }
   const draw = { initial: { pathLength: 0 }, animate: { pathLength: 1 }, transition: { delay, duration: 0.9, ease: [0.65, 0, 0.35, 1] as const } }
   return (
     <g className={className}>
       <motion.path className="cc-edge-glow" d={d} filter="url(#cc-edge-glow)" {...draw} />
-      <motion.path className="cc-edge-line" d={d} {...draw} />
+      <motion.path className="cc-edge-line" d={d} markerMid="url(#cc-arrow)" {...draw} />
       <path className="cc-edge-flow" d={d} />
     </g>
   )

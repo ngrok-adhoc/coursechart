@@ -19,7 +19,7 @@ export function pathOrder(space: Space): Topic[] {
 export function spaceProgress(space: Space, stateOf: (topic: Topic) => TopicState) {
   const ordered = pathOrder(space)
   const done = space.topics.filter((t) => stateOf(t) === 'completed').length
-  const open = ordered.filter((t) => stateOf(t) === 'suggested')
+  const open = ordered.filter((t) => stateOf(t) === 'next')
   return { ordered, done, total: space.topics.length, next: open.find((t) => !t.optional) ?? open[0] }
 }
 

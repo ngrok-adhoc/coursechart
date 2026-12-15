@@ -1,0 +1,19 @@
+---
+title: Sidecar containers
+summary: Helper containers that run alongside the main one for the pod's whole life.
+builds_on: [pods]
+related: [init-containers]
+optional: true
+position: [540, 330]
+---
+
+A **sidecar** runs next to the app container in the same pod, sharing its network and volumes. Common sidecars ship logs, refresh certificates or proxy traffic for a service mesh.
+
+Sidecars are declared under `initContainers` with `restartPolicy: Always`, so they start before the app and keep running beside it:
+
+```yaml
+initContainers:
+  - name: log-shipper
+    image: fluent-bit
+    restartPolicy: Always
+```

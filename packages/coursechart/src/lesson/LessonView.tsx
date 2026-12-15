@@ -80,6 +80,7 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
   const progress = useSpring(scrollYProgress, { stiffness: 200, damping: 30, restDelta: 0.001 })
 
   const foundations = topic.buildsOn.map((id) => find(id)!)
+  const related = topic.related.map((id) => find(id)!)
   const next = space.topics.filter((t) => t.buildsOn.includes(topic.id))
 
   const sources = topic.sources.length > 0 && (
@@ -134,7 +135,7 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
             <div className="cc-eyebrow">
               {space.title}
               {topic.optional && <span className="cc-chip">Optional</span>}
-              {state !== 'new' && <span className={`cc-chip cc-chip--${state}`}>{state === 'completed' ? 'Completed' : 'Up next'}</span>}
+              {state !== 'further' && <span className={`cc-chip cc-chip--${state}`}>{state === 'completed' ? 'Finished' : 'Up next'}</span>}
             </div>
             <h2>{topic.title}</h2>
             {topic.summary && <p className="cc-summary">{topic.summary}</p>}
@@ -160,6 +161,17 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
                   </span>
                 )
               })}
+            </section>
+          )}
+          {related.length > 0 && (
+            <section className="cc-foundations cc-related" aria-label="Related">
+              <span className="cc-foundations-label">Related</span>
+              {related.map((t) => (
+                <button key={t.id} type="button" className="cc-link" onClick={() => go(t.id)}>
+                  {t.title}
+                  {stateOf(t) === 'completed' && <small>✓</small>}
+                </button>
+              ))}
             </section>
           )}
           <div className="cc-lesson-grid">

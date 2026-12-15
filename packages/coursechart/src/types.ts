@@ -4,11 +4,11 @@ import type { MDXComponents, MDXContent } from 'mdx/types'
 export type { MDXComponents }
 
 /**
- * Every topic can be opened at any time. The state only guides: `suggested` topics build only on
- * completed topics (or none), so they make a good next step; `new` topics build on some the learner
- * hasn't completed yet.
+ * Every topic can be opened at any time; the state only guides. `completed` topics are finished.
+ * `next` topics are starting points (they build on nothing) or connect to something finished.
+ * `further` topics don't connect to anything finished yet.
  */
-export type TopicState = 'new' | 'suggested' | 'completed'
+export type TopicState = 'completed' | 'next' | 'further'
 
 export interface Topic {
   /** Unique across the course: `<space>/<file name>`, such as `kubernetes/pods`. */
@@ -16,8 +16,10 @@ export interface Topic {
   space: string
   title: string
   summary: string
-  /** Ids of topics in the same space that help to know first. Guidance only: nothing is locked. */
+  /** Ids of topics in the same space that help to know first. Guidance only: every topic opens. */
   buildsOn: string[]
+  /** Ids of topics in the same space that are related without either building on the other. Symmetric. */
+  related: string[]
   optional: boolean
   /** Where the node sits on its space's map, in map pixels. */
   position: { x: number; y: number }

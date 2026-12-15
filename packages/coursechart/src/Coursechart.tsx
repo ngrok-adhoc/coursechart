@@ -111,9 +111,25 @@ export function Coursechart({ course, components, background: Background = Starf
     return () => observer.disconnect()
   }, [cameraRef])
 
+  // Every topic a topic connects to, in either direction and of either kind.
+  const neighbours = useMemo(() => {
+    const map = new Map([...topics.keys()].map((id) => [id, new Set<string>()]))
+    for (const t of topics.values()) {
+      for (const id of [...t.buildsOn, ...t.related]) {
+        map.get(t.id)!.add(id)
+        map.get(id)!.add(t.id)
+      }
+    }
+    return map
+  }, [topics])
   const stateOf = useCallback(
-    (topic: Topic): TopicState => (completed.has(topic.id) ? 'completed' : topic.buildsOn.every((r) => completed.has(r)) ? 'suggested' : 'new'),
-    [completed],
+    (topic: Topic): TopicState =>
+      completed.has(topic.id)
+        ? 'completed'
+        : topic.buildsOn.length === 0 || [...neighbours.get(topic.id)!].some((id) => completed.has(id))
+          ? 'next'
+          : 'further',
+    [completed, neighbours],
   )
   const go = useCallback((to: string) => {
     location.hash = `#/${to}`
@@ -146,6 +162,19 @@ export function Coursechart({ course, components, background: Background = Starf
           </AnimatePresence>
           <div className="cc-hint">
             <span>{shown.tagline}</span>
+            <div className="cc-legend" aria-hidden>
+              <span><i className="cc-key cc-key--completed" />Finished</span>
+              <span><i className="cc-key cc-key--next" />Up next</span>
+              <span><i className="cc-key cc-key--further" />Further out</span>
+              <span>
+                <svg className="cc-key-line" viewBox="0 0 28 10"><path d="M2 5H26M17 1.5L21 5L17 8.5" /></svg>
+                Builds on
+              </span>
+              <span>
+                <svg className="cc-key-line cc-key-line--related" viewBox="0 0 28 10"><path d="M3 5H25" /></svg>
+                Related
+              </span>
+            </div>
             <span className="cc-hint-keys">Drag to pan · Scroll to zoom</span>
           </div>
         </div>
