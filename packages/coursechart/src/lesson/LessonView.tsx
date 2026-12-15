@@ -3,6 +3,7 @@ import type { MDXContent } from 'mdx/types'
 import { useEffect, useRef, useState } from 'react'
 import { useCoursechart } from '../context'
 import type { MDXComponents, Topic } from '../types'
+import { CodeBlock } from './CodeBlock'
 import { Figure } from './Figure'
 import { Term } from './Term'
 
@@ -192,7 +193,7 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
             <div ref={body} className="cc-lesson">
               {Content ? (
                 <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.35 }}>
-                  <Content components={{ Term, Figure, ...components }} />
+                  <Content components={{ Term, Figure, pre: CodeBlock, ...components }} />
                 </motion.div>
               ) : (
                 <div className="cc-skeleton" />

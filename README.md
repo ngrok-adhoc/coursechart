@@ -68,6 +68,8 @@ The map shows each topic in one of three states. **Finished** topics fill in. **
 
 `<Term to="space/topic">` links to any topic, and warps to it when it's in another space. Lessons can also use any React component the site passes in, like `<PodAnatomy />` above. Wrap diagrams and animations in `<Figure title caption>` to give them a numbered frame.
 
+Fenced code blocks are highlighted when the site builds, so no highlighter ships to the browser. Name the language after the fence, such as ` ```yaml ` or ` ```sh `: YAML, JSON, shell, Go, TOML, INI, Dockerfile, HCL, Nginx, SQL and diffs load up front, and any other language [Shiki](https://shiki.style/languages) knows loads when a lesson uses it. Each block shows its language and a copy button. Its colours are the `--cc-code-*` CSS variables, and passing your own `pre` in `components` replaces the block, or wraps the exported `CodeBlock`.
+
 Lessons can be a paragraph or a long read. A lesson with two or more `##` sections, or about three minutes of reading, opens as a wide reading view with a section rail that follows the reader and a progress bar; shorter ones stay a compact card. Every lesson ends with its `sources`, so learners can check the official docs. Record a source for each page you drew facts from.
 
 The build checks every file and lists all problems at once: unknown fields, missing `builds_on` and `related` targets, `builds_on` cycles, `<Term>` links to topics that don't exist, and sources that aren't http(s) URLs or are listed twice.

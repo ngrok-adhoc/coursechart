@@ -2,10 +2,27 @@ import fs from 'node:fs'
 import path from 'node:path'
 import mdx from '@mdx-js/rollup'
 import react from '@vitejs/plugin-react'
+import rehypeShiki, { type RehypeShikiOptions } from '@shikijs/rehype'
 import remarkFrontmatter from 'remark-frontmatter'
+import { createCssVariablesTheme } from 'shiki'
 import type { Plugin, PluginOption } from 'vite'
 import { parse as parseYaml } from 'yaml'
 import { buildCourse, type CourseManifest, type CourseSource } from './content/build.ts'
+
+/**
+ * Code blocks are highlighted at build time. Token colours are `--cc-code-*` CSS variables, so
+ * a course restyles code from CSS like the rest of the theme. Common languages load up front;
+ * any other language Shiki bundles loads when a lesson uses it, and unknown ones render as plain text.
+ */
+const highlight: RehypeShikiOptions = {
+  theme: createCssVariablesTheme({ name: 'coursechart', variablePrefix: '--cc-code-' }),
+  langs: ['yaml', 'json', 'jsonc', 'shellscript', 'shellsession', 'go', 'toml', 'ini', 'dockerfile', 'hcl', 'nginx', 'sql', 'diff', 'javascript', 'typescript', 'python', 'rust', 'xml', 'html', 'css', 'markdown'],
+  lazy: true,
+  defaultLanguage: 'text',
+  fallbackLanguage: 'text',
+  // The lesson's code block reads the language from here to label the block.
+  transformers: [{ pre(node) { node.properties['data-language'] = this.options.lang } }],
+}
 
 const VIRTUAL_ID = 'virtual:coursechart/course'
 const RESOLVED_ID = `\0${VIRTUAL_ID}`
@@ -47,9 +64,16 @@ export function coursechart(options: CoursechartPluginOptions = {}): PluginOptio
       server.watcher.on('add', reload).on('unlink', reload).on('change', reload)
     },
   }
-  const { remarkPlugins = [], ...mdxOptions } = options.mdx ?? {}
+  const { remarkPlugins = [], rehypePlugins = [], ...mdxOptions } = options.mdx ?? {}
   return [
-    { enforce: 'pre', ...mdx({ ...mdxOptions, remarkPlugins: [remarkFrontmatter, ...(remarkPlugins ?? [])] }) },
+    {
+      enforce: 'pre',
+      ...mdx({
+        ...mdxOptions,
+        remarkPlugins: [remarkFrontmatter, ...(remarkPlugins ?? [])],
+        rehypePlugins: [[rehypeShiki, highlight], ...(rehypePlugins ?? [])],
+      }),
+    },
     react(),
     content,
   ]
