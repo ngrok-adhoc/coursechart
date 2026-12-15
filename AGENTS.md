@@ -16,6 +16,7 @@ A pnpm monorepo. Read README.md for what the project is and how content works.
 ## Conventions
 
 - `vite.ts` runs in Node without a bundler, so its relative imports need the `.ts` extension.
+- Every topic is open. `builds_on` and `related` are guidance: design and copy must not suggest a topic is off limits until its foundations are done, and never mention locks.
 - Changing the content format means updating the Zod schemas in `content/build.ts`, its tests, and the README's content section together.
 - Public API is whatever `packages/coursechart/src/index.ts`, `vite.ts` and `client.d.ts` export. Treat changes there as breaking for other courses.
 - Deploys run through Railpack, which detects the site from the root `build` script (`vite build apps/site`) and serves `dist/` at the repo root. Changing either breaks the deploy.

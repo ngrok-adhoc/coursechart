@@ -22,7 +22,8 @@ const sourceSchema = z.strictObject({
 const topicSchema = z.strictObject({
   title: z.string().min(1),
   summary: z.string().default(''),
-  requires: z.array(z.string()).default([]),
+  builds_on: z.array(z.string()).default([]),
+  related: z.array(z.string()).default([]),
   optional: z.boolean().default(false),
   position: z.tuple([z.number(), z.number()]),
   sources: z.array(sourceSchema).default([]),
@@ -115,9 +116,14 @@ export function buildCourse(source: CourseSource): CourseManifest {
         report(topic.file, fm.error)
         continue
       }
-      const { position, requires, sources, ...rest } = fm.data
-      for (const r of requires.filter((r) => r.includes('/'))) {
-        problems.push(`${topic.file}: requires "${r}", but requires only lists topics in the same space by file name. Link other spaces with <Term to="${r}">.`)
+      const { position, builds_on, related, sources, ...rest } = fm.data
+      for (const [field, list] of [['builds_on', builds_on], ['related', related]] as const) {
+        for (const r of list.filter((r) => r.includes('/'))) {
+          problems.push(`${topic.file}: ${field} "${r}", but ${field} only lists topics in the same space by file name. Link other spaces with <Term to="${r}">.`)
+        }
+      }
+      for (const r of related.filter((r) => builds_on.includes(r))) {
+        problems.push(`${topic.file}: "${r}" is in both builds_on and related. List it in one.`)
       }
       const seen = new Set<string>()
       for (const source of sources) {
@@ -130,7 +136,8 @@ export function buildCourse(source: CourseSource): CourseManifest {
         ...rest,
         id,
         space: space.id,
-        requires: requires.filter((r) => !r.includes('/')).map((r) => `${space.id}/${r}`),
+        buildsOn: builds_on.filter((r) => !r.includes('/')).map((r) => `${space.id}/${r}`),
+        related: related.filter((r) => !r.includes('/')).map((r) => `${space.id}/${r}`),
         position: { x: position[0], y: position[1] },
         sources,
         sections: sectionsOf(topic.body),
@@ -144,24 +151,27 @@ export function buildCourse(source: CourseSource): CourseManifest {
 
   const byId = new Map(spaces.flatMap((s) => s.topics.map((t) => [t.id, t] as const)))
   for (const topic of byId.values()) {
-    for (const r of topic.requires) {
-      if (!byId.has(r)) problems.push(`${topic.file}: requires "${r.split('/')[1]}", but ${topic.space} has no ${r.split('/')[1]}.mdx`)
+    for (const r of topic.buildsOn) {
+      if (!byId.has(r)) problems.push(`${topic.file}: builds_on "${r.split('/')[1]}", but ${topic.space} has no ${r.split('/')[1]}.mdx`)
+    }
+    for (const r of topic.related) {
+      if (!byId.has(r)) problems.push(`${topic.file}: related "${r.split('/')[1]}", but ${topic.space} has no ${r.split('/')[1]}.mdx`)
     }
     for (const [, to] of bodies.get(topic.id)!.matchAll(termLink)) {
       if (!byId.has(to)) problems.push(`${topic.file}: <Term to="${to}"> points to a topic that does not exist`)
     }
   }
 
-  // Requirements must not loop, or no topic in the loop could ever unlock.
+  // Foundations must not loop, or the map could not suggest where to start.
   const visited = new Map<string, 'active' | 'done'>()
   const visit = (topic: TopicManifest, path: string[]) => {
     if (visited.get(topic.id) === 'done') return
     if (visited.get(topic.id) === 'active') {
-      problems.push(`${topic.file}: requirement cycle ${[...path.slice(path.indexOf(topic.id)), topic.id].join(' → ')}`)
+      problems.push(`${topic.file}: builds_on cycle ${[...path.slice(path.indexOf(topic.id)), topic.id].join(' → ')}`)
       return
     }
     visited.set(topic.id, 'active')
-    for (const r of topic.requires) {
+    for (const r of topic.buildsOn) {
       const next = byId.get(r)
       if (next) visit(next, [...path, topic.id])
     }
@@ -170,6 +180,14 @@ export function buildCourse(source: CourseSource): CourseManifest {
   for (const topic of byId.values()) visit(topic, [])
 
   if (problems.length) throw new CourseError(problems)
+
+  // Related goes both ways, so a topic lists every topic related to it, whichever side wrote it down.
+  for (const topic of byId.values()) {
+    for (const r of topic.related) {
+      const other = byId.get(r)!
+      if (!other.related.includes(topic.id)) other.related.push(topic.id)
+    }
+  }
   return {
     title: course.data!.title,
     spaces: spaces.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)).map(({ order: _, ...s }) => s),

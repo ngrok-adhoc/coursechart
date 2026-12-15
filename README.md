@@ -1,6 +1,6 @@
 # Coursechart
 
-Coursechart is an interactive learning map for infrastructure topics such as Kubernetes, networking and distributed systems. Each subject is a **space**: a 2D map of connected topics, with core paths and optional branches, over an animated parallax starfield. Jumping between spaces plays a warp transition, and lessons can link to terms in other spaces.
+Coursechart is an interactive learning map for infrastructure topics such as Kubernetes, networking and distributed systems. Each subject is a **space**: a 2D map of connected topics, with core paths and optional branches, over an animated parallax starfield. Every topic is open to everyone. The connections show what each topic builds on and what it relates to, so learners can see what might help first, mark what they already know, and still start anywhere. Jumping between spaces plays a warp transition, and lessons can link to terms in other spaces.
 
 The course menu (`#/`) shows every space as a card with its progress and next topic. A sidebar on the left starts as a rail of space icons and expands into chapters, listing the current space's topics in learning order. Both are built from the content, so they grow as you add spaces.
 
@@ -44,7 +44,8 @@ Each topic is an MDX file. Its id is `<space>/<file name>`, such as `kubernetes/
 ---
 title: Pods
 summary: The smallest unit Kubernetes schedules.
-requires: [cluster]      # topics in this space that unlock it, by file name
+builds_on: [cluster]     # topics in this space that help to know first, by file name
+related: [services]      # topics in this space it relates to, with neither building on the other
 optional: false          # optional topics are smaller, dashed side branches
 position: [340, -60]     # where the node sits on the map, in pixels
 sources:                 # where the facts come from, shown to learners as links
@@ -61,11 +62,15 @@ Containers in a pod share one <Term to="networking/ip-addresses">IP address</Ter
 </Figure>
 ```
 
+`builds_on` and `related` are guidance, not gates. On the map, `builds_on` draws an arrow from the foundation to the topic, and `related` draws an undirected dotted line; listing a relation on either side is enough. Every topic opens, and its lesson lists what it builds on, each with an "I know this" button, and what it relates to.
+
+The map shows each topic in one of three states. **Finished** topics fill in. **Up next** topics pulse: starting points that build on nothing, and anything connected to a finished topic. **Further out** topics rest dimmer until hovered, and still open with one click.
+
 `<Term to="space/topic">` links to any topic, and warps to it when it's in another space. Lessons can also use any React component the site passes in, like `<PodAnatomy />` above. Wrap diagrams and animations in `<Figure title caption>` to give them a numbered frame.
 
 Lessons can be a paragraph or a long read. A lesson with two or more `##` sections, or about three minutes of reading, opens as a wide reading view with a section rail that follows the reader and a progress bar; shorter ones stay a compact card. Every lesson ends with its `sources`, so learners can check the official docs. Record a source for each page you drew facts from.
 
-The build checks every file and lists all problems at once: unknown fields, missing `requires` targets, requirement cycles, `<Term>` links to topics that don't exist, and sources that aren't http(s) URLs or are listed twice.
+The build checks every file and lists all problems at once: unknown fields, missing `builds_on` and `related` targets, `builds_on` cycles, `<Term>` links to topics that don't exist, and sources that aren't http(s) URLs or are listed twice.
 
 ## Building your own course
 

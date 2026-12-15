@@ -9,7 +9,8 @@ import { Term } from './Term'
 interface LessonViewProps {
   topic: Topic
   components?: MDXComponents
-  onToggleComplete: () => void
+  /** Marks a topic complete, or back to not complete: this one, or one it builds on that the learner already knows. */
+  onToggleComplete: (id: string) => void
   onClose: () => void
 }
 
@@ -78,8 +79,9 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
   const { scrollYProgress } = useScroll({ container: scroller })
   const progress = useSpring(scrollYProgress, { stiffness: 200, damping: 30, restDelta: 0.001 })
 
-  const missing = topic.requires.map((id) => find(id)!).filter((t) => stateOf(t) !== 'completed')
-  const next = space.topics.filter((t) => t.requires.includes(topic.id))
+  const foundations = topic.buildsOn.map((id) => find(id)!)
+  const related = topic.related.map((id) => find(id)!)
+  const next = space.topics.filter((t) => t.buildsOn.includes(topic.id))
 
   const sources = topic.sources.length > 0 && (
     <section className="cc-sources" aria-labelledby={`${topic.id}-sources`}>
@@ -133,7 +135,7 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
             <div className="cc-eyebrow">
               {space.title}
               {topic.optional && <span className="cc-chip">Optional</span>}
-              <span className={`cc-chip cc-chip--${state}`}>{state}</span>
+              {state !== 'further' && <span className={`cc-chip cc-chip--${state}`}>{state === 'completed' ? 'Finished' : 'Up next'}</span>}
             </div>
             <h2>{topic.title}</h2>
             {topic.summary && <p className="cc-summary">{topic.summary}</p>}
@@ -143,18 +145,34 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
               {topic.sources.length > 0 && <span>{topic.sources.length} sources</span>}
             </div>
           </header>
-          {missing.length > 0 && (
-            <div className="cc-requires">
-              Unlocks after{' '}
-              {missing.map((t, i) => (
-                <span key={t.id}>
-                  {i > 0 && ', '}
-                  <a href={`#/${t.id}`} onClick={(e) => (e.preventDefault(), go(t.id))}>
-                    {t.title}
-                  </a>
-                </span>
+          {foundations.length > 0 && (
+            <section className="cc-foundations" aria-label="Builds on">
+              <span className="cc-foundations-label">Builds on</span>
+              {foundations.map((t) => {
+                const known = stateOf(t) === 'completed'
+                return (
+                  <span key={t.id} className={`cc-foundation${known ? ' is-known' : ''}`}>
+                    <button type="button" className="cc-foundation-go" onClick={() => go(t.id)}>
+                      {t.title}
+                    </button>
+                    <button type="button" className="cc-foundation-known" aria-pressed={known} onClick={() => onToggleComplete(t.id)}>
+                      {known ? '✓ Known' : 'I know this'}
+                    </button>
+                  </span>
+                )
+              })}
+            </section>
+          )}
+          {related.length > 0 && (
+            <section className="cc-foundations cc-related" aria-label="Related">
+              <span className="cc-foundations-label">Related</span>
+              {related.map((t) => (
+                <button key={t.id} type="button" className="cc-link" onClick={() => go(t.id)}>
+                  {t.title}
+                  {stateOf(t) === 'completed' && <small>✓</small>}
+                </button>
               ))}
-            </div>
+            </section>
           )}
           <div className="cc-lesson-grid">
             {long && (
@@ -185,7 +203,7 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
         </div>
         <footer className="cc-card-footer">
           <div className="cc-links">
-            {next.length > 0 && <span>Next</span>}
+            {next.length > 0 && <span>Leads to</span>}
             {next.map((t) => (
               <button key={t.id} type="button" className="cc-link" onClick={() => go(t.id)}>
                 {t.title}
@@ -193,8 +211,8 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
               </button>
             ))}
           </div>
-          <button type="button" className={`cc-complete${state === 'completed' ? ' is-done' : ''}`} disabled={state === 'locked'} onClick={onToggleComplete}>
-            {state === 'completed' ? 'Completed ✓' : state === 'locked' ? 'Locked' : 'Mark complete'}
+          <button type="button" className={`cc-complete${state === 'completed' ? ' is-done' : ''}`} onClick={() => onToggleComplete(topic.id)}>
+            {state === 'completed' ? 'Completed ✓' : 'Mark complete'}
           </button>
         </footer>
       </motion.article>
