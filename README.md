@@ -47,16 +47,25 @@ summary: The smallest unit Kubernetes schedules.
 requires: [cluster]      # topics in this space that unlock it, by file name
 optional: false          # optional topics are smaller, dashed side branches
 position: [340, -60]     # where the node sits on the map, in pixels
+sources:                 # where the facts come from, shown to learners as links
+  - title: Pods
+    url: https://kubernetes.io/docs/concepts/workloads/pods/
 ---
 
 Containers in a pod share one <Term to="networking/ip-addresses">IP address</Term>.
 
-<PodDiagram />
+## What a pod shares
+
+<Figure title="Inside a pod" caption="Switch between what the containers share.">
+  <PodAnatomy />
+</Figure>
 ```
 
-`<Term to="space/topic">` links to any topic, and warps to it when it's in another space. Lessons can also use any React component the site passes in, like `<PodDiagram />` above.
+`<Term to="space/topic">` links to any topic, and warps to it when it's in another space. Lessons can also use any React component the site passes in, like `<PodAnatomy />` above. Wrap diagrams and animations in `<Figure title caption>` to give them a numbered frame.
 
-The build checks every file and lists all problems at once: unknown fields, missing `requires` targets, requirement cycles, and `<Term>` links to topics that don't exist.
+Lessons can be a paragraph or a long read. A lesson with two or more `##` sections, or about three minutes of reading, opens as a wide reading view with a section rail that follows the reader and a progress bar; shorter ones stay a compact card. Every lesson ends with its `sources`, so learners can check the official docs. Record a source for each page you drew facts from.
+
+The build checks every file and lists all problems at once: unknown fields, missing `requires` targets, requirement cycles, `<Term>` links to topics that don't exist, and sources that aren't http(s) URLs or are listed twice.
 
 ## Building your own course
 
@@ -72,7 +81,7 @@ import course from 'virtual:coursechart/course'
 
 <Coursechart
   course={course}
-  components={{ PodDiagram }}   // components lessons can use
+  components={{ PodAnatomy }}   // components lessons can use
   background={MyBackground}     // optional: replaces the starfield, or null for none
   node={MyNode}                 // optional: replaces how topics are drawn
   storageKey="my-course"        // where progress is saved in localStorage

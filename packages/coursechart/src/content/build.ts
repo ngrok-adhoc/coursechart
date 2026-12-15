@@ -14,12 +14,18 @@ const spaceSchema = z.strictObject({
   order: z.number().default(0),
 })
 
+const sourceSchema = z.strictObject({
+  title: z.string().min(1),
+  url: z.url({ protocol: /^https?$/, error: 'must be an http(s) URL' }),
+})
+
 const topicSchema = z.strictObject({
   title: z.string().min(1),
   summary: z.string().default(''),
   requires: z.array(z.string()).default([]),
   optional: z.boolean().default(false),
   position: z.tuple([z.number(), z.number()]),
+  sources: z.array(sourceSchema).default([]),
 })
 
 export interface TopicSource {
@@ -62,6 +68,19 @@ export class CourseError extends Error {
 }
 
 const termLink = /<Term\b[^>]*?\bto=["']([^"']+)["']/g
+const codeFence = /^(```|~~~)[\s\S]*?^\1/gm
+const sectionHeading = /^##[ \t]+(.+?)[ \t#]*$/gm
+
+/** The lesson's `##` headings, which the lesson view lists as its sections. */
+function sectionsOf(body: string): string[] {
+  return [...body.replace(codeFence, '').matchAll(sectionHeading)].map(([, title]) => title.replace(/[*_`]/g, ''))
+}
+
+/** Reading time in minutes, at 200 words a minute, counting code but not markup. */
+function minutesOf(body: string): number {
+  const words = body.replace(/<[^>]*>/g, ' ').match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0
+  return Math.max(1, Math.round(words / 200))
+}
 
 /** Validates course content and resolves topic ids. Throws a CourseError listing every problem. */
 export function buildCourse(source: CourseSource): CourseManifest {
@@ -96,9 +115,14 @@ export function buildCourse(source: CourseSource): CourseManifest {
         report(topic.file, fm.error)
         continue
       }
-      const { position, requires, ...rest } = fm.data
+      const { position, requires, sources, ...rest } = fm.data
       for (const r of requires.filter((r) => r.includes('/'))) {
         problems.push(`${topic.file}: requires "${r}", but requires only lists topics in the same space by file name. Link other spaces with <Term to="${r}">.`)
+      }
+      const seen = new Set<string>()
+      for (const source of sources) {
+        if (seen.has(source.url)) problems.push(`${topic.file}: sources lists ${source.url} twice`)
+        seen.add(source.url)
       }
       const id = `${space.id}/${topic.key}`
       bodies.set(id, topic.body)
@@ -108,6 +132,9 @@ export function buildCourse(source: CourseSource): CourseManifest {
         space: space.id,
         requires: requires.filter((r) => !r.includes('/')).map((r) => `${space.id}/${r}`),
         position: { x: position[0], y: position[1] },
+        sources,
+        sections: sectionsOf(topic.body),
+        minutes: minutesOf(topic.body),
         file: topic.file,
       })
     }

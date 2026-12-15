@@ -1,0 +1,331 @@
+/* Shared look for the demo course's interactive diagrams. Theme values come from the core's --cc-* variables. */
+.dg {
+  display: grid;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  user-select: none;
+}
+.dg-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.dg-label {
+  fill: var(--cc-text);
+  font: 500 13px var(--cc-font);
+}
+.dg-mono {
+  fill: var(--cc-text);
+  font: 11px var(--cc-mono);
+}
+.dg-faint {
+  fill: var(--cc-muted);
+}
+.dg-note {
+  margin: 0 !important;
+  min-height: 3em;
+  color: var(--cc-muted);
+}
+
+/* Tabs and segmented controls */
+.dg-tabs,
+.dg-segment {
+  display: inline-flex;
+  justify-self: start;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border);
+  background: rgba(0, 0, 0, 0.3);
+}
+.dg-tabs button,
+.dg-segment button {
+  padding: 5px 13px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--cc-muted);
+  font: 500 12.5px var(--cc-font);
+  cursor: pointer;
+  transition:
+    color 0.2s,
+    background 0.2s;
+}
+.dg-segment button {
+  font-family: var(--cc-mono);
+  font-size: 11.5px;
+}
+.dg-tabs button:hover,
+.dg-segment button:hover {
+  color: var(--cc-text);
+}
+.dg-tabs button.is-on,
+.dg-segment button.is-on {
+  color: var(--cc-text);
+  background: color-mix(in srgb, var(--cc-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cc-accent) 60%, transparent);
+}
+
+/* Lifecycle playground */
+.dg-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+}
+.dg-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--cc-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--cc-muted);
+}
+.dg-check {
+  cursor: pointer;
+  font-family: var(--cc-font);
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.dg-check input {
+  accent-color: var(--cc-accent);
+}
+.dg-phases {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.dg-phase {
+  position: relative;
+  padding: 6px 0;
+  text-align: center;
+  border-radius: 8px;
+  border: 1px solid var(--cc-border);
+  font: 11px var(--cc-mono);
+  letter-spacing: 0.06em;
+  color: var(--cc-muted);
+  transition: all 0.3s;
+}
+.dg-phase.is-on {
+  color: #fff;
+  border-color: var(--cc-accent);
+  background: color-mix(in srgb, var(--cc-accent) 20%, transparent);
+  box-shadow: 0 0 18px -4px var(--cc-accent);
+}
+.dg-phase.is-bad.is-on {
+  border-color: #ff6b7d;
+  background: rgba(255, 107, 125, 0.16);
+  box-shadow: 0 0 18px -4px #ff6b7d;
+}
+.dg-nodes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.dg-node {
+  min-height: 150px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--cc-border);
+  background: rgba(255, 255, 255, 0.015);
+  transition:
+    opacity 0.4s,
+    border-color 0.4s;
+}
+.dg-node.is-down {
+  opacity: 0.45;
+  border-color: rgba(255, 107, 125, 0.5);
+  border-style: dashed;
+}
+.dg-node-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font: 10.5px var(--cc-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cc-muted);
+}
+.dg-node.is-down .dg-node-head span:last-child {
+  color: #ff6b7d;
+}
+.dg-pod {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--cc-accent);
+  background: color-mix(in srgb, var(--cc-accent) 9%, transparent);
+  box-shadow: 0 0 24px -10px var(--cc-accent);
+}
+.dg-pod.is-failed,
+.dg-pod.is-unknown,
+.dg-pod.is-looping {
+  border-color: #ff6b7d;
+  background: rgba(255, 107, 125, 0.08);
+  box-shadow: 0 0 24px -10px #ff6b7d;
+}
+.dg-pod.is-succeeded {
+  border-style: solid;
+}
+.dg-pod-name {
+  margin-bottom: 6px;
+  font: 500 12.5px var(--cc-mono);
+  color: var(--cc-text);
+}
+.dg-pod dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0;
+  font: 11px var(--cc-mono);
+}
+.dg-pod dt {
+  color: var(--cc-muted);
+}
+.dg-pod dd {
+  margin: 0;
+  color: var(--cc-text);
+}
+.dg-pod.is-looping .dg-status,
+.dg-pod.is-failed .dg-status,
+.dg-pod.is-unknown .dg-status {
+  color: #ff9aa6;
+}
+.dg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dg-actions button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--cc-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--cc-accent) 12%, transparent);
+  color: var(--cc-text);
+  font: 500 13px var(--cc-font);
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    box-shadow 0.2s,
+    opacity 0.2s;
+}
+.dg-actions button small {
+  font: 10.5px var(--cc-mono);
+  color: var(--cc-muted);
+}
+.dg-actions button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cc-accent) 24%, transparent);
+  box-shadow: 0 0 18px -6px var(--cc-accent);
+}
+.dg-actions button.is-bad {
+  border-color: rgba(255, 107, 125, 0.55);
+  background: rgba(255, 107, 125, 0.1);
+}
+.dg-actions button.is-bad:hover:not(:disabled) {
+  background: rgba(255, 107, 125, 0.2);
+  box-shadow: 0 0 18px -6px #ff6b7d;
+}
+.dg-actions button.is-quiet {
+  margin-left: auto;
+  border-color: var(--cc-border);
+  background: none;
+  color: var(--cc-muted);
+}
+.dg-actions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.dg-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 12px;
+}
+.dg-backoff,
+.dg-events {
+  margin: 0 !important;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cc-border);
+  background: rgba(0, 0, 0, 0.28);
+}
+.dg-caption {
+  margin-bottom: 8px;
+  font: 10.5px var(--cc-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cc-muted);
+}
+.dg-bars {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 96px;
+  padding-top: 16px;
+}
+.dg-bar {
+  position: relative;
+  flex: 1;
+  max-width: 28px;
+  min-height: 3px;
+  transform-origin: bottom;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(180deg, #ffb45a, rgba(255, 180, 90, 0.25));
+  box-shadow: 0 0 14px -4px #ffb45a;
+}
+.dg-bar span {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  font: 9.5px var(--cc-mono);
+  color: #ffd29a;
+  white-space: nowrap;
+}
+.dg-empty {
+  align-self: center;
+  color: var(--cc-muted);
+  font-size: 12px;
+}
+.dg-events {
+  list-style: none;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-height: 130px;
+  font: 11.5px var(--cc-mono);
+  color: var(--cc-text);
+}
+.dg-events li {
+  display: flex;
+  gap: 10px;
+  margin: 0 !important;
+}
+.dg-events time {
+  flex: none;
+  width: 44px;
+  color: var(--cc-muted);
+}
+.dg-events .is-warn {
+  color: #ffd29a;
+}
+.dg-events .is-bad {
+  color: #ff9aa6;
+}
+.dg-events .is-good {
+  color: #9ff0c4;
+}
+
+@media (max-width: 640px) {
+  .dg-nodes,
+  .dg-bottom {
+    grid-template-columns: 1fr;
+  }
+  .dg-actions button.is-quiet {
+    margin-left: 0;
+  }
+}

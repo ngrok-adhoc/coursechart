@@ -1,8 +1,9 @@
-import { motion } from 'motion/react'
+import { animate, motion, useScroll, useSpring } from 'motion/react'
 import type { MDXContent } from 'mdx/types'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useCoursechart } from '../context'
 import type { MDXComponents, Topic } from '../types'
+import { Figure } from './Figure'
 import { Term } from './Term'
 
 interface LessonViewProps {
@@ -14,12 +15,23 @@ interface LessonViewProps {
 
 const open = [0.16, 1, 0.3, 1] as const
 
-/** A topic's lesson. It opens out of the node at the centre of the screen, over the dimmed map. */
+/** Lessons with at least this many sections or minutes get the wide layout with a section rail. */
+const LONG_SECTIONS = 2
+const LONG_MINUTES = 3
+
+const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, '')
+
+/**
+ * A topic's lesson. It opens out of the node at the centre of the screen, over the dimmed map.
+ * Short lessons stay a compact card; long ones widen into a reading view with a section rail,
+ * reading progress and sources.
+ */
 export function LessonView({ topic, components, onToggleComplete, onClose }: LessonViewProps) {
   const { course, stateOf, topic: find, go } = useCoursechart()
   const [Content, setContent] = useState<MDXContent | null>(null)
   const state = stateOf(topic)
   const space = course.spaces.find((s) => s.id === topic.space)!
+  const long = topic.sections.length >= LONG_SECTIONS || topic.minutes >= LONG_MINUTES
 
   useEffect(() => {
     let live = true
@@ -36,8 +48,54 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
     return () => removeEventListener('keydown', onKey)
   }, [onClose])
 
+  // The rail follows the section being read: the last `##` heading above the top third of the view.
+  const scroller = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const [active, setActive] = useState(0)
+  useEffect(() => {
+    const el = scroller.current
+    if (!Content || !el || !long) return
+    const onScroll = () => {
+      const headings = [...body.current!.querySelectorAll('h2')]
+      const line = el.getBoundingClientRect().top + el.clientHeight / 3
+      const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 2
+      const above = headings.filter((h) => h.getBoundingClientRect().top <= line).length
+      setActive(atEnd ? headings.length - 1 : Math.max(0, above - 1))
+    }
+    onScroll()
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [Content, long])
+  const jump = (index: number) => {
+    const el = scroller.current
+    const heading = body.current?.querySelectorAll('h2')[index]
+    if (!el || !heading) return
+    const top = el.scrollTop + heading.getBoundingClientRect().top - el.getBoundingClientRect().top - 24
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) el.scrollTop = top
+    else animate(el.scrollTop, top, { duration: 0.7, ease: open, onUpdate: (y) => (el.scrollTop = y) })
+  }
+
+  const { scrollYProgress } = useScroll({ container: scroller })
+  const progress = useSpring(scrollYProgress, { stiffness: 200, damping: 30, restDelta: 0.001 })
+
   const missing = topic.requires.map((id) => find(id)!).filter((t) => stateOf(t) !== 'completed')
   const next = space.topics.filter((t) => t.requires.includes(topic.id))
+
+  const sources = topic.sources.length > 0 && (
+    <section className="cc-sources" aria-labelledby={`${topic.id}-sources`}>
+      <h3 id={`${topic.id}-sources`}>Sources &amp; further reading</h3>
+      <ol>
+        {topic.sources.map((source) => (
+          <li key={source.url}>
+            <a href={source.url} target="_blank" rel="noreferrer">
+              <span className="cc-source-title">{source.title}</span>
+              <span className="cc-source-host">{hostOf(source.url)} ↗</span>
+            </a>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
 
   return (
     <motion.div
@@ -55,7 +113,7 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
         transition={{ duration: 1.1, ease: open }}
       />
       <motion.article
-        className="cc-card"
+        className={`cc-card${long ? ' cc-card--long' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={topic.title}
@@ -66,39 +124,64 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
         exit={{ clipPath: 'circle(0% at 50% 50%)', scale: 0.94, opacity: 0.4, transition: { duration: 0.35, ease: [0.7, 0, 0.84, 0] } }}
         transition={{ duration: 0.75, ease: open, delay: 0.1 }}
       >
-        <header className="cc-card-header">
-          <div className="cc-eyebrow">
-            {space.title}
-            {topic.optional && <span className="cc-chip">Optional</span>}
-            <span className={`cc-chip cc-chip--${state}`}>{state}</span>
-          </div>
-          <h2>{topic.title}</h2>
-          {topic.summary && <p className="cc-summary">{topic.summary}</p>}
-          <button type="button" className="cc-close" onClick={onClose} aria-label="Close lesson">
-            ×
-          </button>
-        </header>
-        {missing.length > 0 && (
-          <div className="cc-requires">
-            Unlocks after{' '}
-            {missing.map((t, i) => (
-              <span key={t.id}>
-                {i > 0 && ', '}
-                <a href={`#/${t.id}`} onClick={(e) => (e.preventDefault(), go(t.id))}>
-                  {t.title}
-                </a>
-              </span>
-            ))}
-          </div>
-        )}
-        <div className="cc-lesson">
-          {Content ? (
-            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.35 }}>
-              <Content components={{ Term, ...components }} />
-            </motion.div>
-          ) : (
-            <div className="cc-skeleton" />
+        <motion.div className="cc-progress" style={{ scaleX: progress }} aria-hidden />
+        <button type="button" className="cc-close" onClick={onClose} aria-label="Close lesson">
+          ×
+        </button>
+        <div ref={scroller} className="cc-card-scroll">
+          <header className="cc-card-header">
+            <div className="cc-eyebrow">
+              {space.title}
+              {topic.optional && <span className="cc-chip">Optional</span>}
+              <span className={`cc-chip cc-chip--${state}`}>{state}</span>
+            </div>
+            <h2>{topic.title}</h2>
+            {topic.summary && <p className="cc-summary">{topic.summary}</p>}
+            <div className="cc-meta">
+              <span>{topic.minutes} min read</span>
+              {topic.sections.length > 0 && <span>{topic.sections.length} sections</span>}
+              {topic.sources.length > 0 && <span>{topic.sources.length} sources</span>}
+            </div>
+          </header>
+          {missing.length > 0 && (
+            <div className="cc-requires">
+              Unlocks after{' '}
+              {missing.map((t, i) => (
+                <span key={t.id}>
+                  {i > 0 && ', '}
+                  <a href={`#/${t.id}`} onClick={(e) => (e.preventDefault(), go(t.id))}>
+                    {t.title}
+                  </a>
+                </span>
+              ))}
+            </div>
           )}
+          <div className="cc-lesson-grid">
+            {long && (
+              <nav className="cc-toc" aria-label="Sections">
+                <ol>
+                  {topic.sections.map((title, i) => (
+                    <li key={title + i} className={i === active ? 'is-active' : undefined}>
+                      <button type="button" onClick={() => jump(i)} aria-current={i === active ? 'location' : undefined}>
+                        <span className="cc-toc-index">{String(i + 1).padStart(2, '0')}</span>
+                        {title}
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              </nav>
+            )}
+            <div ref={body} className="cc-lesson">
+              {Content ? (
+                <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.35 }}>
+                  <Content components={{ Term, Figure, ...components }} />
+                </motion.div>
+              ) : (
+                <div className="cc-skeleton" />
+              )}
+              {sources}
+            </div>
+          </div>
         </div>
         <footer className="cc-card-footer">
           <div className="cc-links">
