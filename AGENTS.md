@@ -21,6 +21,16 @@ A pnpm monorepo. Read README.md for what the project is and how content works.
 - Deploys run through Railpack, which detects the site from the root `build` script (`vite build apps/site`) and serves `dist/` at the repo root. Changing either breaks the deploy.
 - Animations use Motion and respect reduced motion through `MotionConfig reducedMotion="user"` and the CSS media query.
 
+## Shipping
+
+ngrok ship deploys `main`, so merging is shipping.
+
+- When work is finished and checks pass, ship it without asking. Ask Lilith only when she has a real decision to make.
+- Never push straight to `main`. Push a branch, open a PR, and merge it yourself once its checks pass.
+- PRs get no preview deploy by default. Comment `/preview` on the PR when one is worth waiting for.
+- The PR description is a TL;DR of at most 3 sentences saying what it does and why it's needed, in Lilith's style: casual, lowercase, short and direct, plain words, no headings, no bullet lists, no marketing words.
+- Commits are authored as `Alice Lilith <22459179+Alice-Lilith@users.noreply.github.com>`, with no `Co-authored-by` trailers.
+
 ## Checks
 
 Run `pnpm typecheck`, `pnpm test` and `pnpm build` from the root. For visual changes, run `pnpm dev` and look at the map, an open lesson and a space switch.
