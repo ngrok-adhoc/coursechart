@@ -662,7 +662,7 @@
   z-index: 2;
   display: grid;
   place-items: center;
-  padding: 40px 24px 40px calc(var(--cc-rail) + 36px);
+  padding: 28px 24px 28px calc(var(--cc-rail) + 36px);
   background: radial-gradient(circle at 50% 50%, rgba(3, 4, 11, 0.35) 0%, rgba(3, 4, 11, 0.85) 75%);
 }
 /* Blur the map, not the layer's backdrop: a backdrop-filter re-blurs the live starfield every frame. */
@@ -687,13 +687,16 @@
   pointer-events: none;
 }
 .cc-card {
+  --cc-pad: 40px;
   position: relative;
   width: min(760px, 100%);
   max-height: 100%;
   display: flex;
   flex-direction: column;
   border-radius: 20px;
-  background: linear-gradient(180deg, rgba(16, 21, 44, 0.97), rgba(7, 10, 24, 0.98));
+  background:
+    linear-gradient(180deg, rgba(16, 21, 44, 0.97), rgba(7, 10, 24, 0.98)),
+    var(--cc-bg);
   border: 1px solid var(--cc-border);
   box-shadow:
     0 40px 120px -30px #000,
@@ -702,9 +705,14 @@
   user-select: text;
   overflow: hidden;
 }
+.cc-card--long {
+  width: min(1180px, 100%);
+  height: 100%;
+}
 .cc-card::before {
   content: '';
   position: absolute;
+  z-index: 1;
   inset: 0 0 auto;
   height: 1px;
   background: linear-gradient(90deg, transparent, var(--cc-accent), transparent);
@@ -713,13 +721,45 @@
   content: '';
   position: absolute;
   inset: 0 0 auto;
-  height: 200px;
+  height: 220px;
   background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--cc-accent) 16%, transparent), transparent 70%);
   pointer-events: none;
 }
+/* A faint grid across the long view's header, like a chart table. */
+.cc-card--long::after {
+  height: 280px;
+  background:
+    radial-gradient(ellipse at 30% 0%, color-mix(in srgb, var(--cc-accent) 18%, transparent), transparent 65%),
+    linear-gradient(color-mix(in srgb, var(--cc-accent) 7%, transparent) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, color-mix(in srgb, var(--cc-accent) 7%, transparent) 1px, transparent 1px) 0 0 / 32px 32px;
+  mask-image: linear-gradient(180deg, #000, transparent);
+}
+.cc-progress {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  height: 2px;
+  transform-origin: 0 50%;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--cc-accent) 40%, transparent), var(--cc-accent));
+  box-shadow: 0 0 12px var(--cc-accent);
+}
+.cc-card-scroll {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scroll-padding-top: 24px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--cc-accent) 35%, transparent) transparent;
+}
 .cc-card-header {
   position: relative;
-  padding: 32px 40px 18px;
+  padding: 32px var(--cc-pad) 18px;
+}
+.cc-card--long .cc-card-header {
+  padding-top: 48px;
+  padding-bottom: 28px;
 }
 .cc-eyebrow {
   display: flex;
@@ -748,6 +788,10 @@
   font-weight: 600;
   letter-spacing: -0.015em;
 }
+.cc-card--long .cc-card-header h2 {
+  font-size: clamp(36px, 5vw, 52px);
+  letter-spacing: -0.025em;
+}
 .cc-summary {
   margin: 0;
   max-width: 60ch;
@@ -755,15 +799,41 @@
   font-size: 16px;
   line-height: 1.5;
 }
+.cc-card--long .cc-summary {
+  font-size: 18px;
+}
+.cc-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-top: 16px;
+  font-family: var(--cc-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cc-muted);
+}
+.cc-meta span::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 8px;
+  vertical-align: 2px;
+  border-radius: 50%;
+  background: var(--cc-accent);
+  box-shadow: 0 0 8px var(--cc-accent);
+}
 .cc-close {
   position: absolute;
+  z-index: 3;
   top: 20px;
   right: 20px;
   width: 32px;
   height: 32px;
   border-radius: 50%;
   border: 1px solid var(--cc-border);
-  background: none;
+  background: rgba(7, 10, 24, 0.8);
   color: var(--cc-muted);
   font-size: 18px;
   cursor: pointer;
@@ -774,7 +844,7 @@
 }
 .cc-requires {
   position: relative;
-  margin: 0 40px;
+  margin: 0 var(--cc-pad) 8px;
   padding: 10px 12px;
   border-radius: 10px;
   background: rgba(255, 180, 80, 0.08);
@@ -785,14 +855,101 @@
 .cc-requires a {
   color: inherit;
 }
-.cc-lesson {
-  flex: 1;
+
+/* Body: one reading column, with a sticky section rail beside it in the long view. */
+.cc-lesson-grid {
   position: relative;
-  overflow-y: auto;
-  padding: 4px 40px 32px;
+  padding: 4px var(--cc-pad) 40px;
+}
+.cc-card--long .cc-lesson-grid {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 48px;
+  padding-top: 20px;
+  border-top: 1px solid var(--cc-border);
+}
+.cc-toc {
+  position: sticky;
+  top: 24px;
+  align-self: start;
+  font-size: 13px;
+}
+.cc-toc ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-left: 1px solid var(--cc-border);
+}
+.cc-toc li {
+  position: relative;
+}
+.cc-toc li::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--cc-accent);
+  box-shadow: 0 0 10px var(--cc-accent);
+  opacity: 0;
+  transform: scaleY(0.3);
+  transition:
+    opacity 0.25s,
+    transform 0.25s;
+}
+.cc-toc li.is-active::before {
+  opacity: 1;
+  transform: none;
+}
+.cc-toc button {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 0 7px 16px;
+  border: 0;
+  background: none;
+  color: var(--cc-muted);
+  font: inherit;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.cc-toc button:hover,
+.cc-toc li.is-active button {
+  color: var(--cc-text);
+}
+.cc-toc-index {
+  font-family: var(--cc-mono);
+  font-size: 10px;
+  padding-top: 2px;
+  color: color-mix(in srgb, var(--cc-accent) 70%, var(--cc-muted));
+}
+
+.cc-lesson {
+  position: relative;
+  counter-reset: cc-figure;
   font-size: 15px;
-  line-height: 1.65;
+  line-height: 1.7;
   color: #cdd5f3;
+}
+.cc-card--long .cc-lesson {
+  max-width: 760px;
+  font-size: 16.5px;
+}
+.cc-lesson p,
+.cc-lesson ul,
+.cc-lesson ol {
+  margin: 0 0 1em;
+}
+.cc-lesson li + li {
+  margin-top: 0.35em;
+}
+.cc-lesson strong {
+  color: var(--cc-text);
+  font-weight: 600;
 }
 .cc-lesson h2,
 .cc-lesson h3 {
@@ -800,24 +957,187 @@
   font-size: 16px;
   margin: 22px 0 6px;
 }
+.cc-card--long .cc-lesson h2 {
+  margin: 56px 0 14px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.cc-card--long .cc-lesson h2::before {
+  content: '';
+  display: block;
+  width: 28px;
+  height: 2px;
+  margin-bottom: 14px;
+  background: var(--cc-accent);
+  box-shadow: 0 0 10px var(--cc-accent);
+}
+.cc-card--long .cc-lesson h3 {
+  margin-top: 30px;
+  font-size: 17px;
+}
 .cc-lesson code {
   font-family: var(--cc-mono);
-  font-size: 0.88em;
+  font-size: 0.86em;
   padding: 1px 5px;
   border-radius: 5px;
   background: rgba(140, 160, 255, 0.1);
 }
 .cc-lesson pre {
-  padding: 14px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.35);
+  margin: 0 0 1.2em;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.4);
   border: 1px solid var(--cc-border);
   overflow-x: auto;
+  font-size: 14px;
+  line-height: 1.55;
 }
 .cc-lesson pre code {
   padding: 0;
   background: none;
 }
+.cc-lesson table {
+  width: 100%;
+  margin: 0 0 1.2em;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+.cc-lesson th,
+.cc-lesson td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--cc-border);
+  text-align: left;
+  vertical-align: top;
+}
+.cc-lesson th {
+  font-family: var(--cc-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cc-muted);
+}
+.cc-lesson blockquote {
+  margin: 0 0 1.2em;
+  padding: 12px 16px;
+  border-radius: 0 10px 10px 0;
+  border-left: 2px solid var(--cc-accent);
+  background: color-mix(in srgb, var(--cc-accent) 8%, transparent);
+  color: var(--cc-text);
+}
+.cc-lesson blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* Figures: a numbered frame for each diagram or animation. */
+.cc-figure {
+  counter-increment: cc-figure;
+  margin: 28px 0;
+  border-radius: 16px;
+  border: 1px solid var(--cc-border);
+  background:
+    radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--cc-accent) 9%, transparent), transparent 70%),
+    rgba(3, 5, 14, 0.55);
+  overflow: hidden;
+}
+.cc-card--long .cc-figure {
+  margin: 36px 0;
+}
+.cc-figure-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--cc-border);
+  font-family: var(--cc-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cc-text);
+}
+.cc-figure-index::before {
+  content: 'FIG ' counter(cc-figure, decimal-leading-zero);
+  color: var(--cc-accent);
+}
+.cc-figure-body {
+  padding: 18px;
+}
+.cc-figure figcaption {
+  padding: 0 18px 16px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--cc-muted);
+}
+
+/* Sources: where the lesson's facts come from. */
+.cc-sources {
+  margin-top: 56px;
+  padding-top: 22px;
+  border-top: 1px solid var(--cc-border);
+}
+.cc-lesson .cc-sources h3 {
+  margin: 0 0 12px;
+  font-family: var(--cc-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--cc-muted);
+}
+.cc-sources ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: cc-source;
+}
+.cc-lesson .cc-sources li {
+  margin: 0;
+  counter-increment: cc-source;
+}
+.cc-sources a {
+  display: grid;
+  gap: 3px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 11px 14px 11px 40px;
+  position: relative;
+  border-radius: 10px;
+  border: 1px solid var(--cc-border);
+  background: rgba(140, 160, 255, 0.04);
+  color: var(--cc-text);
+  text-decoration: none;
+  line-height: 1.35;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
+}
+.cc-sources a::before {
+  content: counter(cc-source, decimal-leading-zero);
+  position: absolute;
+  left: 14px;
+  top: 13px;
+  font-family: var(--cc-mono);
+  font-size: 10px;
+  color: var(--cc-accent);
+}
+.cc-sources a:hover {
+  border-color: var(--cc-accent);
+  background: color-mix(in srgb, var(--cc-accent) 10%, transparent);
+}
+.cc-source-title {
+  font-size: 14px;
+  font-weight: 500;
+}
+.cc-source-host {
+  font-family: var(--cc-mono);
+  font-size: 11px;
+  color: var(--cc-muted);
+}
+
 .cc-term {
   color: var(--cc-text);
   text-decoration: underline dotted var(--cc-accent);
@@ -847,11 +1167,13 @@
 }
 .cc-card-footer {
   position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 16px 40px 22px;
+  padding: 16px var(--cc-pad) 20px;
   border-top: 1px solid var(--cc-border);
+  background: rgba(5, 7, 18, 0.6);
 }
 .cc-links {
   flex: 1;
@@ -914,6 +1236,14 @@
   cursor: not-allowed;
 }
 
+@media (max-width: 900px) {
+  .cc-card--long .cc-lesson-grid {
+    display: block;
+  }
+  .cc-toc {
+    display: none;
+  }
+}
 @media (max-width: 640px) {
   .cc-lesson-layer {
     padding: 12px 12px 12px calc(var(--cc-rail) + 20px);
@@ -924,14 +1254,11 @@
   .cc-hint-keys {
     display: none;
   }
-  .cc-card-header,
-  .cc-lesson,
-  .cc-card-footer {
-    padding-left: 20px;
-    padding-right: 20px;
+  .cc-card {
+    --cc-pad: 20px;
   }
-  .cc-requires {
-    margin: 0 20px;
+  .cc-figure-body {
+    padding: 12px;
   }
 }
 

@@ -16,7 +16,18 @@ export interface Topic {
   optional: boolean
   /** Where the node sits on its space's map, in map pixels. */
   position: { x: number; y: number }
+  /** Where the lesson's facts come from, such as the official docs, for learners to read further. */
+  sources: Source[]
+  /** The lesson's `##` headings, in order. */
+  sections: string[]
+  /** Estimated reading time. */
+  minutes: number
   load: () => Promise<{ default: MDXContent }>
+}
+
+export interface Source {
+  title: string
+  url: string
 }
 
 export interface Space {

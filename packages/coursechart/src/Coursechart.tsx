@@ -12,7 +12,7 @@ import type { BackgroundProps, Camera, Course, MDXComponents, NodeProps, Topic, 
 
 export interface CoursechartProps {
   course: Course
-  /** Components lessons can use, such as interactive diagrams. `Term` is always available. */
+  /** Components lessons can use, such as interactive diagrams. `Term` and `Figure` are always available. */
   components?: MDXComponents
   /** Draws behind the map. Default: the WebGL starfield. Pass null for none. */
   background?: ComponentType<BackgroundProps> | null
