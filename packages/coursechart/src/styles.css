@@ -28,6 +28,10 @@
 }
 
 /* Map */
+.cc-map-layer {
+  position: absolute;
+  inset: 0;
+}
 .cc-viewport {
   position: absolute;
   inset: 0;

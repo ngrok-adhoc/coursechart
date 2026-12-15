@@ -79,7 +79,7 @@ import course from 'virtual:coursechart/course'
 />
 ```
 
-To restyle, override the `--cc-*` CSS variables on `.cc-root` or the `cc-*` classes. A custom background receives the map camera and the warp progress as Motion values, so it can follow panning and play its own jump effect.
+To restyle, override the `--cc-*` CSS variables on `.cc-root` or the `cc-*` classes. A custom background receives the map camera, the warp progress and which half of the jump is playing as Motion values, so it can follow panning and play its own jump effect.
 
 ## CI and deploying
 

@@ -46,6 +46,11 @@ export interface BackgroundProps {
   camera: Camera
   /** 0 at rest, rising to 1 during a jump between spaces. */
   warp: MotionValue<number>
+  /**
+   * Which half of the jump is playing: false while leaving a space and warp rises, true once the
+   * next space is on screen and warp falls back to 0. Lets a background keep moving forward.
+   */
+  arriving: MotionValue<boolean>
   /** The current space's accent colour. */
   accent: string
 }
