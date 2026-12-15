@@ -73,9 +73,6 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
     <motion.div
       ref={viewport}
       className="cc-viewport"
-      initial={{ opacity: 0, scale: 1.15, filter: 'blur(12px)' }}
-      animate={{ opacity: 1, scale: 1, filter: 'blur(0px)', transition: { duration: 0.9, ease: [0.16, 1, 0.3, 1] } }}
-      exit={{ opacity: 0, scale: 0.85, filter: 'blur(10px)', transition: { duration: 0.45, ease: [0.7, 0, 0.84, 0] } }}
       onPointerDown={(event) => {
         if ((event.target as Element).closest('.cc-node-anchor')) return
         drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY }
