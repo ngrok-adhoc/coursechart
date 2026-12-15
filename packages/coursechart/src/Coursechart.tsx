@@ -112,7 +112,7 @@ export function Coursechart({ course, components, background: Background = Starf
   }, [cameraRef])
 
   const stateOf = useCallback(
-    (topic: Topic): TopicState => (completed.has(topic.id) ? 'completed' : topic.requires.every((r) => completed.has(r)) ? 'available' : 'locked'),
+    (topic: Topic): TopicState => (completed.has(topic.id) ? 'completed' : topic.buildsOn.every((r) => completed.has(r)) ? 'suggested' : 'new'),
     [completed],
   )
   const go = useCallback((to: string) => {
@@ -142,7 +142,7 @@ export function Coursechart({ course, components, background: Background = Starf
           <ChapterSidebar current={target} selected={selected} storageKey={`${storageKey}:sidebar`} />
           <AnimatePresence mode="wait">
             {menu && <CourseMenu key="menu" lastSpaceId={visitedId} onClose={close} />}
-            {selected && <LessonView key={selected.id} topic={selected} components={components} onToggleComplete={() => toggle(selected.id)} onClose={close} />}
+            {selected && <LessonView key={selected.id} topic={selected} components={components} onToggleComplete={toggle} onClose={close} />}
           </AnimatePresence>
           <div className="cc-hint">
             <span>{shown.tagline}</span>

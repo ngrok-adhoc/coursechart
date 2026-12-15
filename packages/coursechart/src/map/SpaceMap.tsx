@@ -98,7 +98,7 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
             </filter>
           </defs>
           {space.topics.flatMap((topic, i) =>
-            topic.requires.map((id) => {
+            topic.buildsOn.map((id) => {
               const from = byId.get(id)!
               const lit = stateOf(from) === 'completed'
               return <Edge key={`${id}>${topic.id}`} from={from} to={topic} lit={lit} delay={0.2 + i * 0.12} />
@@ -115,7 +115,7 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
             animate={{ opacity: 1, scale: 1, transition: { delay: 0.25 + i * 0.1, type: 'spring', stiffness: 220, damping: 18 } }}
             whileHover={{ scale: 1.08 }}
             whileTap={{ scale: 0.96 }}
-            aria-label={`${topic.title} (${stateOf(topic)}${topic.optional ? ', optional' : ''})`}
+            aria-label={[topic.title, stateOf(topic) !== 'new' && stateOf(topic), topic.optional && 'optional'].filter(Boolean).join(', ')}
             onClick={() => go(topic.id)}
           >
             <Node topic={topic} state={stateOf(topic)} selected={selected?.id === topic.id} />

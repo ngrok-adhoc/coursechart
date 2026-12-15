@@ -3,7 +3,12 @@ import type { MDXComponents, MDXContent } from 'mdx/types'
 
 export type { MDXComponents }
 
-export type TopicState = 'locked' | 'available' | 'completed'
+/**
+ * Every topic can be opened at any time. The state only guides: `suggested` topics build only on
+ * completed topics (or none), so they make a good next step; `new` topics build on some the learner
+ * hasn't completed yet.
+ */
+export type TopicState = 'new' | 'suggested' | 'completed'
 
 export interface Topic {
   /** Unique across the course: `<space>/<file name>`, such as `kubernetes/pods`. */
@@ -11,8 +16,8 @@ export interface Topic {
   space: string
   title: string
   summary: string
-  /** Ids of topics in the same space that unlock this one. */
-  requires: string[]
+  /** Ids of topics in the same space that help to know first. Guidance only: nothing is locked. */
+  buildsOn: string[]
   optional: boolean
   /** Where the node sits on its space's map, in map pixels. */
   position: { x: number; y: number }
