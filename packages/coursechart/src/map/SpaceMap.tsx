@@ -90,7 +90,7 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
       onPointerUp={() => (drag.current = null)}
       onPointerCancel={() => (drag.current = null)}
     >
-      <motion.div className="cc-world" style={{ x: tx, y: ty, scale: camera.zoom }}>
+      <motion.div className={`cc-world${selected ? ' is-behind-lesson' : ''}`} style={{ x: tx, y: ty, scale: camera.zoom }}>
         <svg className="cc-edges" aria-hidden>
           <defs>
             <filter id="cc-edge-glow" x="-50%" y="-50%" width="200%" height="200%">

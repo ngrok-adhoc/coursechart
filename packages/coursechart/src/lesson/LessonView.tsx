@@ -60,9 +60,10 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
         aria-modal="true"
         aria-label={topic.title}
         onClick={(event) => event.stopPropagation()}
-        initial={{ clipPath: 'circle(0% at 50% 50%)', scale: 0.9, filter: 'blur(8px)' }}
-        animate={{ clipPath: 'circle(150% at 50% 50%)', scale: 1, filter: 'blur(0px)' }}
-        exit={{ clipPath: 'circle(0% at 50% 50%)', scale: 0.94, filter: 'blur(6px)', transition: { duration: 0.35, ease: [0.7, 0, 0.84, 0] } }}
+        // Fade rather than blur: an animated filter re-renders the whole card every frame.
+        initial={{ clipPath: 'circle(0% at 50% 50%)', scale: 0.9, opacity: 0.4 }}
+        animate={{ clipPath: 'circle(150% at 50% 50%)', scale: 1, opacity: 1 }}
+        exit={{ clipPath: 'circle(0% at 50% 50%)', scale: 0.94, opacity: 0.4, transition: { duration: 0.35, ease: [0.7, 0, 0.84, 0] } }}
         transition={{ duration: 0.75, ease: open, delay: 0.1 }}
       >
         <header className="cc-card-header">
