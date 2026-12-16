@@ -2,3 +2,12 @@ title: Kubernetes
 tagline: Orchestrating containers across a fleet of machines
 accent: "#6aa8ff"
 order: 1
+groups:
+  workloads:
+    title: Workloads
+    icon: activity
+  pods:
+    title: Pods
+    icon: box
+    parent: workloads
+    color: "#8fb8ff"

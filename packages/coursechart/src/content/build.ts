@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { Space, Topic } from '../types'
+import type { Group, Space, Topic } from '../types'
 
 const slug = /^[a-z0-9][a-z0-9-]*$/
 
@@ -7,11 +7,19 @@ const courseSchema = z.strictObject({
   title: z.string().min(1).default('Coursechart'),
 })
 
+const groupSchema = z.strictObject({
+  title: z.string().min(1),
+  icon: z.string().optional(),
+  color: z.string().optional(),
+  parent: z.string().optional(),
+})
+
 const spaceSchema = z.strictObject({
   title: z.string().min(1),
   tagline: z.string().default(''),
   accent: z.string().optional(),
   order: z.number().default(0),
+  groups: z.record(z.string(), groupSchema).default({}),
 })
 
 const sourceSchema = z.strictObject({
@@ -24,6 +32,9 @@ const topicSchema = z.strictObject({
   summary: z.string().default(''),
   builds_on: z.array(z.string()).default([]),
   related: z.array(z.string()).default([]),
+  kind: z.enum(['landmark', 'topic', 'detail']).default('topic'),
+  icon: z.string().optional(),
+  group: z.string().optional(),
   optional: z.boolean().default(false),
   position: z.tuple([z.number(), z.number()]),
   sources: z.array(sourceSchema).default([]),
@@ -83,8 +94,14 @@ function minutesOf(body: string): number {
   return Math.max(1, Math.round(words / 200))
 }
 
-/** Validates course content and resolves topic ids. Throws a CourseError listing every problem. */
-export function buildCourse(source: CourseSource): CourseManifest {
+/**
+ * Turns an icon reference from content, such as a Lucide name or a path to an SVG, into SVG
+ * markup. `file` is the content file that wrote it. Returns undefined when there is no such icon.
+ */
+export type IconResolver = (icon: string, file: string) => string | undefined
+
+/** Validates course content and resolves topic ids and icons. Throws a CourseError listing every problem. */
+export function buildCourse(source: CourseSource, resolveIcon: IconResolver = () => undefined): CourseManifest {
   const problems: string[] = []
   const report = (file: string, error: z.ZodError) => {
     for (const issue of error.issues) {
@@ -108,6 +125,36 @@ export function buildCourse(source: CourseSource): CourseManifest {
       report(space.file, meta.error)
       continue
     }
+    const icon = (ref: string | undefined, file: string, where: string) => {
+      if (ref === undefined) return undefined
+      const svg = resolveIcon(ref, file)
+      if (svg === undefined) problems.push(`${file}: ${where}icon "${ref}" is not a Lucide icon name (https://lucide.dev/icons) or an SVG file`)
+      return svg
+    }
+    const groups: Group[] = Object.entries(meta.data.groups).map(([id, g]) => {
+      if (!slug.test(id)) problems.push(`${space.file}: group "${id}" must use lowercase letters, digits and dashes`)
+      if (g.parent !== undefined && !(g.parent in meta.data.groups)) problems.push(`${space.file}: group ${id} has parent "${g.parent}", but ${space.id} has no such group`)
+      return { id, title: g.title, icon: icon(g.icon, space.file, `group ${id}: `), color: g.color, parent: g.parent }
+    })
+    const groupById = new Map(groups.map((g) => [g.id, g]))
+    // Parents must not loop, and nested groups inherit their parent's colour and icon.
+    const ancestors = (g: Group) => {
+      const chain = [g]
+      for (let p = groupById.get(g.parent!); p; p = groupById.get(p.parent!)) {
+        if (chain.includes(p)) return undefined
+        chain.push(p)
+      }
+      return chain
+    }
+    for (const g of groups) {
+      const chain = ancestors(g)
+      if (!chain) {
+        problems.push(`${space.file}: group ${g.id} is its own ancestor through parent`)
+        continue
+      }
+      g.color = chain.find((a) => a.color)?.color
+      g.icon = chain.find((a) => a.icon)?.icon
+    }
     const topics: TopicManifest[] = []
     for (const topic of space.topics) {
       if (!slug.test(topic.key)) problems.push(`${topic.file}: file name must use lowercase letters, digits and dashes`)
@@ -116,7 +163,8 @@ export function buildCourse(source: CourseSource): CourseManifest {
         report(topic.file, fm.error)
         continue
       }
-      const { position, builds_on, related, sources, ...rest } = fm.data
+      const { position, builds_on, related, sources, icon: iconRef, group, ...rest } = fm.data
+      if (group !== undefined && !groupById.has(group)) problems.push(`${topic.file}: group "${group}", but ${space.file} has no group ${group}`)
       for (const [field, list] of [['builds_on', builds_on], ['related', related]] as const) {
         for (const r of list.filter((r) => r.includes('/'))) {
           problems.push(`${topic.file}: ${field} "${r}", but ${field} only lists topics in the same space by file name. Link other spaces with <Term to="${r}">.`)
@@ -136,6 +184,9 @@ export function buildCourse(source: CourseSource): CourseManifest {
         ...rest,
         id,
         space: space.id,
+        // A topic without its own icon shows its group's.
+        icon: icon(iconRef, topic.file, '') ?? (group ? groupById.get(group)?.icon : undefined),
+        group,
         buildsOn: builds_on.filter((r) => !r.includes('/')).map((r) => `${space.id}/${r}`),
         related: related.filter((r) => !r.includes('/')).map((r) => `${space.id}/${r}`),
         position: { x: position[0], y: position[1] },
@@ -145,8 +196,13 @@ export function buildCourse(source: CourseSource): CourseManifest {
         file: topic.file,
       })
     }
-    const { order, ...info } = meta.data
-    spaces.push({ id: space.id, ...info, order, topics })
+    // A group with no topics would draw nothing, so it is almost certainly a typo.
+    const used = new Set(topics.flatMap((t) => (t.group && groupById.has(t.group) ? (ancestors(groupById.get(t.group)!) ?? []) : [])))
+    for (const g of groups) {
+      if (!used.has(g) && ancestors(g)) problems.push(`${space.file}: group ${g.id} has no topics. Add group: ${g.id} to a topic, or remove it.`)
+    }
+    const { order, groups: _, ...info } = meta.data
+    spaces.push({ id: space.id, ...info, order, groups, topics })
   }
 
   const byId = new Map(spaces.flatMap((s) => s.topics.map((t) => [t.id, t] as const)))

@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import mdx from '@mdx-js/rollup'
 import react from '@vitejs/plugin-react'
@@ -8,6 +9,24 @@ import { createCssVariablesTheme } from 'shiki'
 import type { Plugin, PluginOption } from 'vite'
 import { parse as parseYaml } from 'yaml'
 import { buildCourse, type CourseManifest, type CourseSource } from './content/build.ts'
+
+const lucideIcons = path.join(path.dirname(createRequire(import.meta.url).resolve('lucide-static/package.json')), 'icons')
+
+/**
+ * Reads an icon for the course: a path ending in `.svg`, relative to the file that names it, or
+ * else a Lucide icon name. Only the icons the course uses end up in the site.
+ */
+function readIcon(icon: string, from: string): string | undefined {
+  const file = icon.endsWith('.svg') ? path.resolve(path.dirname(from), icon) : /^[a-z0-9-]+$/.test(icon) ? path.join(lucideIcons, `${icon}.svg`) : undefined
+  if (!file || !fs.existsSync(file)) return undefined
+  // The node sizes the icon, so drop the file's own size and class.
+  return fs
+    .readFileSync(file, 'utf8')
+    .replace(/<!--[\s\S]*?-->|<\?xml[^>]*>/g, '')
+    .replace(/<svg\b[^>]*>/, (tag) => tag.replace(/\s(width|height|class)="[^"]*"/g, ''))
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 
 /**
  * Code blocks are highlighted at build time. Token colours are `--cc-code-*` CSS variables, so
@@ -50,7 +69,7 @@ export function coursechart(options: CoursechartPluginOptions = {}): PluginOptio
     },
     load(id) {
       if (id !== RESOLVED_ID) return
-      return generateModule(buildCourse(readContent(contentDir)))
+      return generateModule(buildCourse(readContent(contentDir), readIcon))
     },
     configureServer(server) {
       server.watcher.add(contentDir)

@@ -1,7 +1,8 @@
 import { animate, motion, useTransform } from 'motion/react'
-import { useEffect, useLayoutEffect, useRef, type ComponentType } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentType, type CSSProperties } from 'react'
 import { useCoursechart } from '../context'
 import type { Camera, NodeProps, Space, Topic } from '../types'
+import { GroupOutlines, GroupTabs, outlinesOf } from './GroupLayer'
 
 const MIN_ZOOM = 0.4
 const MAX_ZOOM = 2
@@ -68,6 +69,8 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
   const tx = useTransform(() => camera.width.get() / 2 - camera.x.get() * camera.zoom.get())
   const ty = useTransform(() => camera.height.get() / 2 - camera.y.get() * camera.zoom.get())
   const byId = new Map(space.topics.map((t) => [t.id, t]))
+  const outlines = useMemo(() => outlinesOf(space), [space])
+  const groupColor = new Map(space.groups.map((g) => [g.id, g.color]))
 
   return (
     <motion.div
@@ -90,7 +93,8 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
       onPointerUp={() => (drag.current = null)}
       onPointerCancel={() => (drag.current = null)}
     >
-      <motion.div className={`cc-world${selected ? ' is-behind-lesson' : ''}`} style={{ x: tx, y: ty, scale: camera.zoom }}>
+      <motion.div className={`cc-world${selected ? ' is-behind-lesson' : ''}`} style={{ x: tx, y: ty, scale: camera.zoom, '--cc-zoom': camera.zoom } as never}>
+        <GroupOutlines outlines={outlines} />
         <svg className="cc-edges" aria-hidden>
           <defs>
             <filter id="cc-edge-glow" x="-50%" y="-50%" width="200%" height="200%">
@@ -117,12 +121,14 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
               }),
           ])}
         </svg>
+        <GroupTabs outlines={outlines} />
         {space.topics.map((topic, i) => (
           <motion.button
             key={topic.id}
             type="button"
             className="cc-node-anchor"
-            style={{ left: topic.position.x, top: topic.position.y, x: '-50%', y: '-50%' }}
+            // A topic in a coloured group takes the group's colour.
+            style={{ left: topic.position.x, top: topic.position.y, x: '-50%', y: '-50%', ...(topic.group && groupColor.get(topic.group) ? ({ '--cc-accent': groupColor.get(topic.group) } as CSSProperties) : {}) }}
             initial={{ opacity: 0, scale: 0.3 }}
             animate={{ opacity: 1, scale: 1, transition: { delay: 0.25 + i * 0.1, type: 'spring', stiffness: 220, damping: 18 } }}
             whileHover={{ scale: 1.08 }}
