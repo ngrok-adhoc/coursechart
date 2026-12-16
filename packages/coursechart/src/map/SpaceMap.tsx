@@ -157,12 +157,8 @@ interface EdgeProps {
 function Edge({ from, to, related, lit, far, delay }: EdgeProps) {
   const { x: x1, y: y1 } = from.position
   const { x: x2, y: y2 } = to.position
-  const bend = (x2 - x1) * 0.5
-  // The curve, split at its midpoint so the arrow marker can sit there.
-  const [ax, bx, cx] = [x1 + bend / 2, (x1 + bend + x2 - bend) / 2, x2 - bend / 2]
-  const [ay, cy] = [y1, y2]
-  const [mx, my] = [(x1 + 3 * (x1 + bend) + 3 * (x2 - bend) + x2) / 8, (y1 + y2) / 2]
-  const d = `M ${x1} ${y1} C ${ax} ${ay}, ${(ax + bx) / 2} ${(ay + my) / 2}, ${mx} ${my} C ${(bx + cx) / 2} ${(my + cy) / 2}, ${cx} ${cy}, ${x2} ${y2}`
+  // A straight line, with a point at its middle so the arrow marker can sit there.
+  const d = `M ${x1} ${y1} L ${(x1 + x2) / 2} ${(y1 + y2) / 2} L ${x2} ${y2}`
   const className = `cc-edge${related ? ' cc-edge--related' : ''}${lit ? ' cc-edge--lit' : ''}${far ? ' cc-edge--far' : ''}${to.optional ? ' cc-edge--optional' : ''}`
   if (related) {
     return (
