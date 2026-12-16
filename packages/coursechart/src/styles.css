@@ -396,8 +396,9 @@
   white-space: nowrap;
   pointer-events: none;
   opacity: 0.85;
-  /* Tabs stay the same size on screen as the map zooms out. */
-  transform: translate(-50%, -50%) scale(max(1, calc(1 / var(--cc-zoom, 1))));
+  /* Tabs sit on the outline's top edge and stay the same size on screen as the map zooms out. */
+  transform-origin: 0 50%;
+  transform: translateY(-50%) scale(max(1, calc(1 / var(--cc-zoom, 1))));
 }
 .cc-group-tab svg {
   width: 13px;

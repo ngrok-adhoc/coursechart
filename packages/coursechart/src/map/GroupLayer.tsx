@@ -3,79 +3,91 @@ import type { Group, Space, Topic } from '../types'
 
 /** Half of each kind's node size, so outlines clear the node they hold. */
 const radius = { landmark: 46, topic: 32, detail: 20 }
-const PAD = 36
-/** Each level of nesting adds this much room, so a parent's outline sits outside its children's. */
-const NEST = 26
+/** Room between a topic and the outline that holds it. */
+const PAD = 32
+/** Room between a nested sector's outline and its parent's, enough to keep their tabs apart. */
+const NEST = 40
+/** Corner rounding, the same for every sector so nested outlines run parallel. */
+const CORNER = 18
 
-/** Convex hull of points, counter-clockwise (monotone chain). */
-function hull(points: [number, number][]) {
-  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1])
-  const cross = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-  const half = (list: [number, number][]) => {
-    const out: [number, number][] = []
-    for (const q of list) {
-      while (out.length >= 2 && cross(out[out.length - 2], out[out.length - 1], q) <= 0) out.pop()
-      out.push(q)
-    }
-    return out.slice(0, -1)
-  }
-  return [...half(p), ...half(p.reverse())]
+interface Box {
+  x0: number
+  y0: number
+  x1: number
+  y1: number
 }
 
 interface Outline {
   group: Group
-  d: string
-  /** Where the name tab sits: the top of the outline. */
-  tab: { x: number; y: number }
+  box: Box
 }
 
-/** Every group's outline: a rounded hull around its topics and its nested groups' topics. */
+const grow = (b: Box, by: number): Box => ({ x0: b.x0 - by, y0: b.y0 - by, x1: b.x1 + by, y1: b.y1 + by })
+const union = (a: Box, b: Box): Box => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) })
+
+/** The area a topic covers: its node, and the label that hangs below it, estimated from the title. */
+function topicBox(topic: Topic): Box {
+  const r = radius[topic.kind]
+  const { x, y } = topic.position
+  const half = Math.max(r, topic.title.length * (topic.kind === 'landmark' ? 4.4 : 3.8))
+  return { x0: x - half, y0: y - r, x1: x + half, y1: y + r + 34 + (topic.optional ? 14 : 0) }
+}
+
+/**
+ * Every group's outline: a rectangle around its own topics with even padding, which also
+ * holds each nested group's rectangle with a wider gap.
+ */
 export function outlinesOf(space: Space): Outline[] {
-  const byId = new Map(space.groups.map((g) => [g.id, g]))
-  const chain = (id?: string) => {
-    const out: Group[] = []
-    for (let g = id ? byId.get(id) : undefined; g && !out.includes(g); g = g.parent ? byId.get(g.parent) : undefined) out.push(g)
-    return out
+  const boxes = new Map<string, Box | undefined>()
+  const boxOf = (group: Group, seen: Group[] = []): Box | undefined => {
+    if (boxes.has(group.id)) return boxes.get(group.id)
+    if (seen.includes(group)) return undefined
+    let box: Box | undefined
+    for (const topic of space.topics) {
+      if (topic.group !== group.id) continue
+      const b = grow(topicBox(topic), PAD)
+      box = box ? union(box, b) : b
+    }
+    for (const child of space.groups) {
+      if (child.parent !== group.id) continue
+      const inner = boxOf(child, [...seen, group])
+      if (!inner) continue
+      const b = grow(inner, NEST)
+      box = box ? union(box, b) : b
+    }
+    boxes.set(group.id, box)
+    return box
   }
-  return space.groups
-    .map((group) => {
-      const members: { topic: Topic; depth: number }[] = []
-      for (const topic of space.topics) {
-        const depth = chain(topic.group).indexOf(group)
-        if (depth >= 0) members.push({ topic, depth })
-      }
-      if (!members.length) return undefined
-      const points = members.flatMap(({ topic, depth }) => {
-        const r = radius[topic.kind] + PAD + depth * NEST
-        // Labels hang below nodes, so give the bottom more room.
-        return Array.from({ length: 32 }, (_, k): [number, number] => {
-          const a = (k / 32) * 2 * Math.PI
-          const s = Math.sin(a)
-          return [topic.position.x + r * Math.cos(a), topic.position.y + s * (s > 0 ? r + 22 : r)]
-        })
-      })
-      const h = hull(points)
-      const top = h.reduce((a, b) => (b[1] < a[1] ? b : a))
-      return { group, d: `M${h.map((p) => p.join(' ')).join('L')}Z`, tab: { x: top[0], y: top[1] } }
-    })
-    .filter((o) => o !== undefined)
+  return space.groups.flatMap((group) => {
+    const box = boxOf(group)
+    return box ? [{ group, box }] : []
+  })
 }
 
-/** Faint dashed outlines behind the map, one per group, parents first. */
+/** Faint dashed outlines behind the map, one per group. */
 export function GroupOutlines({ outlines }: { outlines: Outline[] }) {
   return (
     <svg className="cc-groups" aria-hidden>
-      {outlines.map(({ group, d }) => (
-        <path key={group.id} className="cc-group-outline" d={d} style={{ '--cc-group': group.color ?? 'var(--cc-accent)' } as CSSProperties} />
+      {outlines.map(({ group, box }) => (
+        <rect
+          key={group.id}
+          className="cc-group-outline"
+          x={box.x0}
+          y={box.y0}
+          width={box.x1 - box.x0}
+          height={box.y1 - box.y0}
+          rx={CORNER}
+          style={{ '--cc-group': group.color ?? 'var(--cc-accent)' } as CSSProperties}
+        />
       ))}
     </svg>
   )
 }
 
-/** Each group's name tab, drawn over the edges so it stays readable. */
+/** Each group's name tab on the top edge near its left corner, drawn over the edges so it stays readable. */
 export function GroupTabs({ outlines }: { outlines: Outline[] }) {
-  return outlines.map(({ group, tab }) => (
-    <div key={group.id} className="cc-group-tab" style={{ left: tab.x, top: tab.y, '--cc-group': group.color ?? 'var(--cc-accent)' } as CSSProperties}>
+  return outlines.map(({ group, box }) => (
+    <div key={group.id} className="cc-group-tab" style={{ left: box.x0 + CORNER + 6, top: box.y0, '--cc-group': group.color ?? 'var(--cc-accent)' } as CSSProperties}>
       {group.icon && <span aria-hidden dangerouslySetInnerHTML={{ __html: group.icon }} />}
       {group.title}
     </div>
