@@ -105,4 +105,80 @@ describe('buildCourse', () => {
     expect(problems.join('\n')).toContain('e.mdx: sources lists https://kubernetes.io/docs/ twice')
     expect(problems.join('\n')).toContain('f.mdx: sources.0.url: must be an http(s) URL')
   })
+
+  const icons = (icon: string) => (['box', 'activity', 'hourglass'].includes(icon) ? `<svg>${icon}</svg>` : undefined)
+
+  it('resolves kinds, icons and nested groups, inheriting colour and icon from the parent', () => {
+    const course = buildCourse(
+      {
+        file: 'course.yaml',
+        meta: {},
+        spaces: [
+          {
+            id: 'kubernetes',
+            file: 'spaces/kubernetes/space.yaml',
+            meta: {
+              title: 'Kubernetes',
+              groups: {
+                workloads: { title: 'Workloads', icon: 'activity', color: '#6aa8ff' },
+                pods: { title: 'Pods', parent: 'workloads' },
+              },
+            },
+            topics: [
+              topic('kubernetes', 'pods', { title: 'Pods', kind: 'landmark', icon: 'box', group: 'pods', position: [0, 0] }),
+              topic('kubernetes', 'lifecycle', { title: 'Lifecycle', group: 'pods', position: [0, 0] }),
+              topic('kubernetes', 'probes', { title: 'Probes', kind: 'detail', icon: 'hourglass', position: [0, 0] }),
+            ],
+          },
+        ],
+      },
+      icons,
+    )
+    const [space] = course.spaces
+    expect(space.groups).toEqual([
+      { id: 'workloads', title: 'Workloads', icon: '<svg>activity</svg>', color: '#6aa8ff', parent: undefined },
+      { id: 'pods', title: 'Pods', icon: '<svg>activity</svg>', color: '#6aa8ff', parent: 'workloads' },
+    ])
+    const [pods, lifecycle, probes] = space.topics
+    expect(pods).toMatchObject({ kind: 'landmark', icon: '<svg>box</svg>', group: 'pods' })
+    expect(lifecycle).toMatchObject({ kind: 'topic', icon: '<svg>activity</svg>', group: 'pods' })
+    expect(probes).toMatchObject({ kind: 'detail', icon: '<svg>hourglass</svg>', group: undefined })
+  })
+
+  it('reports unknown icons, groups and kinds, parent loops and empty groups', () => {
+    const problems = problemsOf({
+      file: 'course.yaml',
+      meta: {},
+      spaces: [
+        {
+          id: 'kubernetes',
+          file: 'spaces/kubernetes/space.yaml',
+          meta: {
+            title: 'Kubernetes',
+            groups: {
+              a: { title: 'A', parent: 'b' },
+              b: { title: 'B', parent: 'a' },
+              lonely: { title: 'Lonely', icon: 'nope' },
+              orphan: { title: 'Orphan', parent: 'missing' },
+              used: { title: 'Used' },
+            },
+          },
+          topics: [
+            topic('kubernetes', 'x', { title: 'X', icon: 'not-an-icon', group: 'used', position: [0, 0] }),
+            topic('kubernetes', 'y', { title: 'Y', group: 'nowhere', kind: 'huge', position: [0, 0] }),
+            topic('kubernetes', 'z', { title: 'Z', group: 'orphan', position: [0, 0] }),
+          ],
+        },
+      ],
+    }).join('\n')
+    expect(problems).toContain('group a is its own ancestor through parent')
+    expect(problems).toContain('group b is its own ancestor through parent')
+    expect(problems).toContain('group lonely: icon "nope" is not a Lucide icon name')
+    expect(problems).toContain('group lonely has no topics')
+    expect(problems).toContain('group orphan has parent "missing", but kubernetes has no such group')
+    expect(problems).toContain('x.mdx: icon "not-an-icon" is not a Lucide icon name')
+    expect(problems).toMatch(/y\.mdx: kind: /)
+    expect(problems).not.toContain('group used has no topics')
+    expect(problems).not.toContain('group orphan has no topics')
+  })
 })

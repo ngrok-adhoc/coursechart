@@ -46,7 +46,10 @@ title: Pods
 summary: The smallest unit Kubernetes schedules.
 builds_on: [cluster]     # topics in this space that help to know first, by file name
 related: [services]      # topics in this space it relates to, with neither building on the other
-optional: false          # optional topics are smaller, dashed side branches
+kind: landmark           # landmark, topic (the default) or detail
+icon: box                # a Lucide icon name, or a path to an .svg file next to the lesson
+group: pods              # a group from space.yaml
+optional: false          # optional topics get a dashed outline
 position: [340, -60]     # where the node sits on the map, in pixels
 sources:                 # where the facts come from, shown to learners as links
   - title: Pods
@@ -62,6 +65,16 @@ Containers in a pod share one <Term to="networking/ip-addresses">IP address</Ter
 </Figure>
 ```
 
+Each topic has a **kind** that sets how much it stands out. Landmarks are the big concepts a section hangs from, such as Pods or Services, drawn as large hexagons whose names stay readable when zoomed out. Topics are ordinary lessons, drawn as circles. Details are narrow or offshoot topics, drawn as small diamonds that fade to a mark when zoomed out. Every node shows an icon: any name from [Lucide](https://lucide.dev/icons), or your own SVG. Only the icons the course uses end up in the site.
+
+**Groups** outline related topics on the map with a faint dashed line and a name tab. Define them in `space.yaml` and add `group:` to each topic. A group can sit inside another with `parent`, and takes its parent's colour and icon unless it sets its own. Topics take their group's colour, and a topic without an icon shows its group's.
+
+```yaml
+groups:
+  workloads: { title: Workloads, icon: activity }
+  pods: { title: Pods, icon: box, parent: workloads, color: "#8fb8ff" }
+```
+
 `builds_on` and `related` are guidance, not gates. On the map, `builds_on` draws an arrow from the foundation to the topic, and `related` draws an undirected dotted line; listing a relation on either side is enough. Every topic opens, and its lesson lists what it builds on, each with an "I know this" button, and what it relates to.
 
 The map shows each topic in one of three states. **Finished** topics fill in. **Up next** topics pulse: starting points that build on nothing, and anything connected to a finished topic. **Further out** topics rest dimmer until hovered, and still open with one click.
@@ -72,7 +85,7 @@ Fenced code blocks are highlighted when the site builds, so no highlighter ships
 
 Lessons can be a paragraph or a long read. A lesson with two or more `##` sections, or about three minutes of reading, opens as a wide reading view with a section rail that follows the reader and a progress bar; shorter ones stay a compact card. Every lesson ends with its `sources`, so learners can check the official docs. Record a source for each page you drew facts from.
 
-The build checks every file and lists all problems at once: unknown fields, missing `builds_on` and `related` targets, `builds_on` cycles, `<Term>` links to topics that don't exist, and sources that aren't http(s) URLs or are listed twice.
+The build checks every file and lists all problems at once: unknown fields, missing `builds_on` and `related` targets, `builds_on` cycles, `<Term>` links to topics that don't exist, sources that aren't http(s) URLs or are listed twice, unknown icons and groups, group parent loops and groups with no topics.
 
 ## Building your own course
 

@@ -10,6 +10,12 @@ export type { MDXComponents }
  */
 export type TopicState = 'completed' | 'next' | 'further'
 
+/**
+ * How prominent a topic is on the map. `landmark` topics are the big concepts a section hangs
+ * from, `topic` is an ordinary lesson, and `detail` is a narrow or offshoot topic.
+ */
+export type TopicKind = 'landmark' | 'topic' | 'detail'
+
 export interface Topic {
   /** Unique across the course: `<space>/<file name>`, such as `kubernetes/pods`. */
   id: string
@@ -20,6 +26,11 @@ export interface Topic {
   buildsOn: string[]
   /** Ids of topics in the same space that are related without either building on the other. Symmetric. */
   related: string[]
+  kind: TopicKind
+  /** SVG markup for the node's icon: the topic's own, or else its group's. */
+  icon?: string
+  /** Id of the group the topic belongs to, within its space. */
+  group?: string
   optional: boolean
   /** Where the node sits on its space's map, in map pixels. */
   position: { x: number; y: number }
@@ -42,7 +53,21 @@ export interface Space {
   title: string
   tagline: string
   accent?: string
+  /** Named sets of related topics, which the map outlines. Groups can nest. */
+  groups: Group[]
   topics: Topic[]
+}
+
+export interface Group {
+  /** Unique within its space. */
+  id: string
+  title: string
+  /** SVG markup, inherited from the parent group when the group sets none. */
+  icon?: string
+  /** CSS colour for the outline and its topics, inherited from the parent group. Default: the space accent. */
+  color?: string
+  /** Id of the group this one sits inside. */
+  parent?: string
 }
 
 export interface Course {
