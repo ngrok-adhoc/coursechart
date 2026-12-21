@@ -27,3 +27,7 @@ groups:
     title: The API
     icon: braces
     color: "#ff9bb0"
+  workflows:
+    title: Workflows
+    icon: wrench
+    color: "#6fd3b8"

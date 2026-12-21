@@ -68,9 +68,14 @@ export function outlinesOf(space: Space): Outline[] {
   })
 }
 
+/** A tab's width on screen, estimated from its title: 11px uppercase mono with wide letter spacing, an icon and padding. */
+const tabWidth = (group: Group) => group.title.length * 8.4 + (group.icon ? 19 : 0) + 22
+
 /** The area the whole map covers at a zoom: every topic with its label, and every outline with its tab. */
 export function boundsOf(space: Space, outlines: Outline[], zoom: number): Box {
-  const boxes = [...space.topics.map((t) => topicBox(t, zoom)), ...outlines.map(({ box }) => ({ ...box, y0: box.y0 - 14 / zoom }))]
+  // Tabs keep their size on screen, so zoomed out they can reach past their outline's right edge.
+  const tabbed = outlines.map(({ group, box }) => ({ ...box, y0: box.y0 - 14 / zoom, x1: Math.max(box.x1, box.x0 + CORNER + 6 + tabWidth(group) / Math.min(1, zoom)) }))
+  const boxes = [...space.topics.map((t) => topicBox(t, zoom)), ...tabbed]
   return boxes.reduce(union)
 }
 

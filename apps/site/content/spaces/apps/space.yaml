@@ -1,0 +1,16 @@
+title: Running apps
+tagline: Config, resources and storage for the apps you run
+accent: "#7fd68a"
+order: 2
+groups:
+  config:
+    title: Config and secrets
+    icon: sliders-horizontal
+    color: "#e6d36b"
+  resources:
+    title: Resources and health
+    icon: gauge
+  storage:
+    title: Storage
+    icon: hard-drive
+    color: "#6bc7e6"

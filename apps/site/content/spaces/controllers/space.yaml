@@ -1,0 +1,12 @@
+title: Controllers
+tagline: Writing the loops that make Kubernetes do things
+accent: "#ffcf5f"
+order: 5
+groups:
+  machinery:
+    title: How they work
+    icon: bot
+  building:
+    title: Building one
+    icon: hammer
+    color: "#ffa95f"
