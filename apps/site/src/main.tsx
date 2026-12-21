@@ -29,6 +29,7 @@ import './components/cluster/cluster.css'
 import * as api from './components/api'
 import * as rollouts from './components/rollouts'
 import * as config from './components/config'
+import * as ecosystem from './components/ecosystem'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -58,6 +59,7 @@ createRoot(document.getElementById('root')!).render(
         ...api,
         ...rollouts,
         ...config,
+        ...ecosystem,
       }}
       storageKey="coursechart-site:progress"
     />
