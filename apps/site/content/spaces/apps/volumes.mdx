@@ -106,7 +106,7 @@ By default it lives on the node's disk, in the kubelet's directory, and counts t
 
 ## Config, secrets and facts about the pod
 
-`configMap` and `secret` volumes turn each key of a <Term to="apps/configmaps">ConfigMap</Term> or <Term to="apps/secrets">Secret</Term> into a file. They are always mounted read-only. When you edit the ConfigMap or Secret, the kubelet updates the files in place, after a short delay, without restarting anything, so an app that rereads its config picks up the change. The exception is a file mounted with `subPath`, which never updates.
+`configMap` and `secret` volumes turn each key of a <Term to="apps/configmaps">ConfigMap</Term> or <Term to="apps/secrets">Secret</Term> into a file. They are always mounted read-only. When you edit the ConfigMap or Secret, the kubelet writes the new files on its next sync, about a minute later, and swaps them in all at once, without restarting anything. An app that rereads its config picks up the change, and <Term to="apps/configmaps">ConfigMaps</Term> shows how the swap works. The exception is a file mounted with `subPath`, which never updates.
 
 `downwardAPI` writes facts about the pod into files, such as its labels, annotations, name and resource limits. `projected` combines several of these sources, ConfigMaps, Secrets, downward API fields and service account tokens, into one directory.
 
@@ -162,5 +162,5 @@ volumes:
 - A volume is declared once under `spec.volumes` and mounted per container under `volumeMounts`, joined by name.
 - Every volume survives a container restart. Only storage behind a claim survives the pod being replaced.
 - `emptyDir` is per-pod scratch space on the node's disk, or in memory with `medium: Memory`.
-- ConfigMap and Secret volumes are read-only and update in place, except through `subPath`.
+- ConfigMap and Secret volumes are read-only and follow edits about a minute later, except through `subPath`.
 - Avoid `hostPath` in apps. Reach for a PersistentVolumeClaim when data must outlive the pod.

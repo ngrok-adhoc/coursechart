@@ -25,7 +25,7 @@ const empty: NodeState = { device: false, staged: false }
 const FRAMES: Frame[] = [
   {
     actor: 'You',
-    text: 'A claim data is Bound to a PV backed by a cloud disk. The disk exists, but no machine has it plugged in yet.',
+    text: 'The claim data is Bound to a PV backed by a cloud disk. The disk exists, but no machine has it plugged in yet.',
     disk: 'backend',
     nodes: { 'node-1': empty, 'node-2': empty },
   },

@@ -9,7 +9,7 @@ const PROVIDERS: Record<ProviderId, { yaml: string[]; prefix: string; label: str
   secretbox: { yaml: ['- secretbox:', '    keys:', '      - name: key1', '        secret: <32 random bytes, base64>'], prefix: 'k8s:enc:secretbox:v1:key1:', label: 'secretbox' },
   kms: { yaml: ['- kms:', '    apiVersion: v2', '    name: cloud-kms', '    endpoint: unix:///var/run/kms.sock'], prefix: 'k8s:enc:kms:v2:cloud-kms:', label: 'kms v2' },
 }
-const ALL: ProviderId[] = ['identity', 'aescbc', 'secretbox', 'kms']
+const ALL: ProviderId[] = ['identity', 'kms', 'secretbox', 'aescbc']
 
 interface Stored {
   name: string

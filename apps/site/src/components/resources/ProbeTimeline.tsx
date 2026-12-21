@@ -272,7 +272,7 @@ export function ProbeTimeline() {
         </span>
       </div>
 
-      <EventLog events={sim.events} />
+      <EventLog events={sim.events} empty="The container is starting. Watch the startup probe until the app is up." />
     </div>
   )
 }

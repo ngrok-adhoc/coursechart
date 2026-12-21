@@ -132,7 +132,7 @@ export function NodeAutoscaler() {
       <div className="dg-controls">
         <Stepper label="replicas" value={replicas} min={1} max={22} onChange={setReplicas} />
         <span className="res-muted res-mono">each pod requests {POD}m · nodes have {ALLOC}m allocatable · max {MAX_NODES} nodes</span>
-        <span className="res-mono res-clock">{clock(sim.tick)}</span>
+        <span className="res-mono res-clock"><span className="res-muted">elapsed</span> {clock(sim.tick)}</span>
       </div>
 
       <div className="res-pending" aria-live="polite">

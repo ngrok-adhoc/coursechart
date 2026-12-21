@@ -120,6 +120,7 @@ export function EvictionOrder() {
                     uses <b>{fmt(p.usage)}</b> · request {p.request ? fmt(p.request) : 'none'}
                     {p.usage > p.request && !p.evicted ? <em> · over</em> : null}
                   </span>
+                  <span className="res-slider">
                   <input
                     type="range"
                     min={0}
@@ -129,8 +130,9 @@ export function EvictionOrder() {
                     disabled={p.evicted}
                     aria-label={`${p.name} memory usage`}
                     onChange={(e) => set(p.name, { usage: Number(e.target.value) })}
-                    style={{ '--req': `${(p.request / (p.limit ?? SLIDER_MAX)) * 100}%` } as React.CSSProperties}
                   />
+                  {p.request > 0 && <i className="res-req-tick" style={{ left: `calc(8px + (100% - 16px) * ${p.request / (p.limit ?? SLIDER_MAX)})` }} aria-hidden />}
+                  </span>
                 </label>
                 <button type="button" className={`res-prio${p.high ? ' is-on' : ''}`} aria-pressed={p.high} disabled={p.evicted} onClick={() => set(p.name, { high: !p.high })}>
                   {p.high ? 'high priority' : 'default priority'}

@@ -15,7 +15,7 @@ const MOUNTS: Mount[] = [
   { place: 'container', path: '/tmp', kind: 'container filesystem', lives: 'until the container restarts' },
   { place: 'emptyDir', path: '/scratch', kind: 'emptyDir', lives: 'until the pod leaves its node' },
   { place: 'configMap', path: '/etc/app', kind: 'configMap · read-only', lives: 'rebuilt from the ConfigMap' },
-  { place: 'pvc', path: '/data', kind: 'persistentVolumeClaim', lives: 'until you delete the claim' },
+  { place: 'pvc', path: '/data', kind: 'persistent\u200bVolume\u200bClaim', lives: 'until you delete the claim' },
 ]
 
 interface Sim {

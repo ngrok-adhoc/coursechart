@@ -22,6 +22,8 @@ sources:
     url: https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volumes.html
   - title: GKE regional persistent disks
     url: https://docs.cloud.google.com/kubernetes-engine/docs/how-to/persistent-volumes/regional-pd
+  - title: Redundancy options for Azure managed disks
+    url: https://learn.microsoft.com/en-us/azure/virtual-machines/disks-redundancy
   - title: Local volume static provisioner
     url: https://github.com/kubernetes-sigs/sig-storage-local-static-provisioner
 ---
@@ -35,12 +37,12 @@ Neither is better. They trade the same things against each other: how far data c
 
 | | Zonal cloud disk | Regional disk | File share | Local disk |
 |---|---|---|---|---|
-| Examples | EBS, Persistent Disk, Azure Disk | Regional PD, multi-AZ EBS | NFS, EFS, Filestore, Azure Files | Local NVMe, instance store |
+| Examples | EBS, Persistent Disk, Azure Disk | Regional Persistent Disk, Azure zone-redundant disks | NFS, EFS, Filestore, Azure Files | Local NVMe, instance store |
 | Survives losing its node | Yes | Yes | Yes | No |
 | Survives losing its zone | No | Yes | Usually, if the service spans zones | No |
-| Pod can move to | Nodes in the same zone | Nodes in either of its two zones | Any node | Only that node |
+| Pod can move to | Nodes in the same zone | Nodes in any zone it's copied to | Any node | Only that node |
 | Access modes | RWO, RWOP | RWO, RWOP | RWO, ROX, RWX, RWOP | RWO |
-| Latency | Network round trip | Slightly more: each write goes to two zones | Highest | Lowest |
+| Latency | Network round trip | Slightly more: each write goes to several zones | Highest | Lowest |
 
 ## Where a pod may go
 
@@ -71,7 +73,7 @@ Three practical limits come with it:
 - Attach limits. Each machine type can only attach so many disks. The node reports its CSI limit, the scheduler counts against it, and a node that is out of slots gets no more pods with disks even if it has CPU and memory to spare.
 - Dead nodes. A node that dies without unmounting can't tell anyone the disk is free. Kubernetes waits, and force-detaches only once the pod's deletion has been stuck for 6 minutes on an unhealthy node.
 
-**Regional disks** replicate every write to two zones before acknowledging it. If one zone fails, the disk attaches in the other. You pay for the second copy, and writes wait for both.
+**Regional disks** replicate every write to more than one zone before acknowledging it: two zones for a Google regional Persistent Disk, three for an Azure zone-redundant disk. If one zone fails, the disk attaches in another. You pay for the extra copies, and writes wait for them. AWS has no equivalent: an EBS volume lives in one Availability Zone, so on AWS surviving a zone outage takes a file share or a database that replicates itself.
 
 **File shares** skip attaching altogether: every node mounts the share over the network, so a pod can run anywhere the network reaches, and many pods can write at once. They are slower than block disks for databases, and file locking over the network is something to test, not assume.
 

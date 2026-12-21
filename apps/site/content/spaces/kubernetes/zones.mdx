@@ -41,25 +41,28 @@ These are well-known labels: every tool that cares about topology reads them. Ea
 kubectl get nodes -L topology.kubernetes.io/zone
 ```
 
-Kubernetes doesn't create nodes, so spreading the nodes themselves across zones is your job or your cloud's, usually by giving a node group several zones. If every node is in one zone, no amount of pod spreading helps.
+Kubernetes doesn't create nodes, so spreading the nodes themselves across zones is your job or your cloud's, usually by giving a node group several zones. If every node is in one zone, no amount of pod spreading helps. The <Term to="kubernetes/nodes">nodes</Term> lesson shows what happens to a zone's pods when its nodes stop reporting.
+
+## One cluster, one region
+
+A cluster's nodes can sit in several zones, but they almost always share one region. The docs describe a multi-zone cluster as zones "within a logical grouping called a region": zones in a region are a few milliseconds apart, so etcd and the control plane can span them. Regions are far enough apart that stretching one cluster across them makes every write wait on a long round trip, so a second region usually means a second cluster.
+
+That gives regional nodes and the region label different jobs:
+
+- **Within a region**, `topology.kubernetes.io/zone` is the label that matters. The scheduler spreads replicas across zones, and losing one zone leaves the others running.
+- **Across regions**, the region label mostly tells you, and your tools, where a node is. Surviving a region outage takes a cluster in each region and traffic routing between them, which <Term to="ecosystem/regional-clusters">regional clusters</Term> covers.
 
 ## Keeping pods in a place
 
-To pin pods to a region or a set of zones, use the node affinity from <Term to="kubernetes/node-selection">node selection</Term> on these labels:
+To keep pods in certain zones, or on the nodes of one region in a cluster that does span regions, match these labels with the node affinity from <Term to="kubernetes/node-selection">node selection</Term>. Its example already pins a pod to two zones. The region version is the same rule with a different key:
 
 ```yaml
-spec:
-  affinity:
-    nodeAffinity:
-      requiredDuringSchedulingIgnoredDuringExecution:
-        nodeSelectorTerms:
-          - matchExpressions:
-              - key: topology.kubernetes.io/zone
-                operator: In
-                values: [eu-west-1a, eu-west-1b]
+- key: topology.kubernetes.io/region
+  operator: In
+  values: [eu-west-1]
 ```
 
-Storage pins pods too. A cloud disk lives in one zone, and when a PersistentVolume is tied to a zone, Kubernetes labels it with that zone. The scheduler then only places pods that use the volume onto nodes in the same zone. That's why a pod with a zonal volume can go `Pending` when its zone is full even though other zones have room. A StorageClass can restrict which zones its volumes are created in, which the <Term to="apps/persistent-volumes">persistent volumes</Term> lesson builds on.
+Storage pins pods too. A cloud disk lives in one zone, so a pod that mounts it can only run on nodes in that zone, and goes `Pending` when that zone is full even if others have room. <Term to="apps/storage-classes">Storage classes</Term> shows how `WaitForFirstConsumer` creates the disk in the pod's zone in the first place, and <Term to="apps/cloud-vs-local-storage">cloud vs local storage</Term> shows what each kind of disk does when a zone fails.
 
 ## Spreading pods out
 
@@ -151,6 +154,7 @@ Spreading pods doesn't change how traffic reaches them. By default a <Term to="k
 ## Key takeaways
 
 - Nodes carry `topology.kubernetes.io/region` and `topology.kubernetes.io/zone` labels, and each topology key splits them into domains.
+- One cluster usually spans the zones of one region. Surviving a region outage takes a second cluster.
 - Node affinity on those labels keeps pods in a region or zones. Zonal volumes pin pods to their volume's zone.
 - Topology spread constraints keep the skew, a domain's count minus the global minimum, within `maxSkew`.
 - `DoNotSchedule` leaves pods Pending when the skew can't be kept. A full zone still counts, which can block scaling everywhere.
