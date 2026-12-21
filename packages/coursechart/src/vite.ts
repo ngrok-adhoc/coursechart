@@ -5,6 +5,7 @@ import mdx from '@mdx-js/rollup'
 import react from '@vitejs/plugin-react'
 import rehypeShiki, { type RehypeShikiOptions } from '@shikijs/rehype'
 import remarkFrontmatter from 'remark-frontmatter'
+import remarkGfm from 'remark-gfm'
 import { createCssVariablesTheme } from 'shiki'
 import type { Plugin, PluginOption } from 'vite'
 import { parse as parseYaml } from 'yaml'
@@ -89,7 +90,7 @@ export function coursechart(options: CoursechartPluginOptions = {}): PluginOptio
       enforce: 'pre',
       ...mdx({
         ...mdxOptions,
-        remarkPlugins: [remarkFrontmatter, ...(remarkPlugins ?? [])],
+        remarkPlugins: [remarkFrontmatter, remarkGfm, ...(remarkPlugins ?? [])],
         rehypePlugins: [[rehypeShiki, highlight], ...(rehypePlugins ?? [])],
       }),
     },
