@@ -120,7 +120,7 @@ spec:
 
 ### Other metrics
 
-CPU isn't the only choice. `memory` works the same way. `ContainerResource` targets one container's usage, so a busy sidecar doesn't hide a quiet app container. `Pods` and `Object` metrics come from the custom metrics API, such as requests per second on an Ingress, and `External` metrics describe something outside the cluster, such as the length of a cloud queue. These need a metrics adapter installed. With several metrics, the HPA works out a replica count for each and takes the largest. With an object or external metric, recent versions also let `minReplicas` be 0, so an idle queue consumer scales to nothing.
+CPU isn't the only choice. `memory` works the same way. `ContainerResource` targets one container's usage, so a busy sidecar doesn't hide a quiet app container. `Pods` and `Object` metrics come from the custom metrics API, such as requests per second on an Ingress, and `External` metrics describe something outside the cluster, such as the length of a cloud queue. These need a metrics adapter installed. With several metrics, the HPA works out a replica count for each and takes the largest. With an object or external metric, `minReplicas` can be 0, so an idle queue consumer scales to nothing. That's beta and on by default since Kubernetes 1.37, behind the `HPAScaleToZero` feature gate.
 
 One trap: once an HPA owns a Deployment's replica count, remove `replicas` from the Deployment's manifest. Otherwise every `kubectl apply` resets the count to the number in the file, and the HPA has to scale it back.
 
@@ -158,7 +158,7 @@ It has three parts. The **recommender** studies current and past usage, includin
 
 `Auto` is an older name for `Recreate`, deprecated since VPA 1.4.0. By default the VPA scales limits along with requests, keeping the ratio you set. Set `controlledValues: RequestsOnly` to leave limits alone.
 
-<Figure title="What the VPA does with a recommendation" caption="Three pods that request 1Gi and typically use around 400Mi. The band is the recommender's lower and upper bound, and the green line its target. Switch modes and let the updater run: Off and Initial leave running pods alone, Recreate replaces them one at a time, and InPlaceOrRecreate resizes them without a restart. Create a new pod in Initial mode to see admission set its request.">
+<Figure title="What the VPA does with a recommendation" caption="Three pods that request 1Gi and typically use around 400Mi. The band is the recommender's lower and upper bound, and the green line its target. Each pod's bar is its request, with a green tick at what it typically uses. Switch modes and let the updater run: Off and Initial leave running pods alone, Recreate replaces them one at a time, and InPlaceOrRecreate resizes them without a restart. Create a new pod in Initial mode to see admission set its request.">
   <VpaModes />
 </Figure>
 

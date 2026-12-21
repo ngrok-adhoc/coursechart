@@ -69,7 +69,8 @@ function tick(sim: Sim, cpuLimit: number | null, memRequest: number, memLimit: n
   if (s.state === 'evicted') return { ...s, demand: push(s.demand, 0, SLOTS), used: push(s.used, 0, SLOTS), mem: push(s.mem, 0, SLOTS) }
 
   if (s.state === 'backoff') {
-    s = { ...s, backoffLeft: s.backoffLeft - 1 }
+    // Long back-offs would leave the chart flat for minutes, so waiting runs five times faster.
+    s = { ...s, t: s.t + 4, backoffLeft: s.backoffLeft - 5 }
     if (s.backoffLeft <= 0) s = log({ ...s, state: 'running', memNow: 150 }, `Started container app (restart ${s.restarts})`)
     else return { ...s, demand: push(s.demand, 0, SLOTS), used: push(s.used, 0, SLOTS), mem: push(s.mem, 0, SLOTS) }
   }
@@ -80,10 +81,10 @@ function tick(sim: Sim, cpuLimit: number | null, memRequest: number, memLimit: n
   s = { ...s, demand: push(s.demand, demand, SLOTS), used: push(s.used, used, SLOTS), mem: push(s.mem, memNow, SLOTS), memNow }
 
   if (memLimit !== null && memNow > memLimit) {
-    const wait = 10 * 2 ** s.backoffStep
+    const wait = Math.min(10 * 2 ** s.backoffStep, 300)
     s = log(s, `OOMKilled: app used more than its ${memLimit}Mi limit. Exit code 137`, 'bad')
     s = log(
-      { ...s, state: 'backoff', restarts: s.restarts + 1, backoffLeft: wait, backoffStep: Math.min(s.backoffStep + 1, 2), memNow: 0, lastReason: 'OOMKilled' },
+      { ...s, state: 'backoff', restarts: s.restarts + 1, backoffLeft: wait, backoffStep: s.backoffStep + 1, memNow: 0, lastReason: 'OOMKilled' },
       `Back-off ${wait}s restarting failed container app`,
       'warn',
     )
@@ -226,7 +227,14 @@ export function RequestsLimits() {
         <button type="button" className={leak ? 'is-bad' : undefined} aria-pressed={leak} onClick={() => setLeak(!leak)}>
           {leak ? 'Fix the leak' : 'Leak memory'}
         </button>
-        <button type="button" className="is-quiet" onClick={() => setSim(START)}>
+        <button
+          type="button"
+          className="is-quiet"
+          onClick={() => {
+            setSim(START)
+            if (sim.state !== 'evicted') setLeak(false)
+          }}
+        >
           {sim.state === 'evicted' ? 'Replace the pod' : 'Reset'}
         </button>
       </div>

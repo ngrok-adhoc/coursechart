@@ -152,7 +152,7 @@ kubectl rollout undo statefulset/db -n data
 kubectl delete pod db-2 -n data          # the pod stuck on the bad template
 ```
 
-The other strategy, `OnDelete`, never replaces pods on its own. Each pod picks up the new template only when you delete it, so you, or an operator, decide when each replica restarts. `spec.updateStrategy.rollingUpdate.maxUnavailable` lets `RollingUpdate` replace more than one pod at a time; it defaults to 1.
+The other stable strategy, `OnDelete`, never replaces pods on its own. Each pod picks up the new template only when you delete it, so you, or an operator, decide when each replica restarts. `spec.updateStrategy.rollingUpdate.maxUnavailable` lets `RollingUpdate` replace more than one pod at a time. It defaults to 1, and setting it is beta, on by default, since Kubernetes 1.37. The same release added an alpha `Recreate` strategy behind the `StatefulSetRecreateStrategy` feature gate, which deletes every pod before creating new ones, for apps that can't run two versions side by side.
 
 ## When a node dies
 

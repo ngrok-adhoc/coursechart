@@ -160,6 +160,9 @@ export function HpaLoop() {
           ))}
           <path d={linePath(sim.util, UTIL_MAX, H, SLOTS, W)} className="res-line" />
           <path d={linePath(sim.replicas, REP_MAX, H, SLOTS, W)} className="res-line is-mem res-step" />
+          <motion.text className="res-rep-label" x={W - 6} textAnchor="end" animate={{ y: yOf(sim.pods.length, REP_MAX, H) < 24 ? yOf(sim.pods.length, REP_MAX, H) + 14 : yOf(sim.pods.length, REP_MAX, H) - 6 }} initial={false}>
+            {sim.pods.length} {sim.pods.length === 1 ? 'replica' : 'replicas'}
+          </motion.text>
           <g className="res-guide is-target">
             <motion.line x1="0" x2={W} animate={{ y1: yOf(target, UTIL_MAX, H), y2: yOf(target, UTIL_MAX, H) }} initial={false} />
             <motion.text x={6} animate={{ y: yOf(target, UTIL_MAX, H) - 5 }} initial={false}>
@@ -167,7 +170,7 @@ export function HpaLoop() {
             </motion.text>
           </g>
           {win === '300s' && (
-            <text className="res-window-label" x={W - 6} y={12} textAnchor="end">
+            <text className="res-window-label" x={W - 6} y={H - 6} textAnchor="end">
               stabilization window, 5 min
             </text>
           )}

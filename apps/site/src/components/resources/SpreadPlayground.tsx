@@ -211,7 +211,7 @@ export function SpreadPlayground() {
       </div>
       <p className="dg-note">
         {key === 'zone' ? `Zones: ${ZONES.map((z) => `${short(z)} ${counts[z]}`).join(' · ')}. ` : ''}
-        Global minimum {min}, so a domain may hold at most {min + maxSkew} matching pods{when === 'ScheduleAnyway' ? ' before the scheduler only prefers elsewhere' : ''}.
+        Global minimum {min}, so a domain may hold at most {min + maxSkew} matching {min + maxSkew === 1 ? 'pod' : 'pods'}{when === 'ScheduleAnyway' ? ' before the scheduler only prefers elsewhere' : ''}.
       </p>
     </div>
   )

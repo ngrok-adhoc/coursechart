@@ -143,11 +143,13 @@ export function VpaModes() {
               transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
             >
               <span className="res-mono">{p.name}</span>
-              <span className="res-vpa-bar">
+              <span className="res-vpa-bar" title="request, with a tick at typical use">
                 <motion.span animate={{ width: `${(p.request / OLD) * 100}%` }} initial={false} transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }} />
+                <i style={{ left: `${(400 / OLD) * 100}%` }} />
               </span>
-              <span className="res-muted">
-                {p.state === 'evicting' ? 'Evicted' : p.state === 'resizing' ? 'resizing…' : `requests ${fmt(p.request)}`} · restarts {p.restarts}
+              <span className="res-muted res-vpa-meta">
+                <span>{p.state === 'evicting' ? 'Evicted' : p.state === 'resizing' ? 'resizing…' : `requests ${fmt(p.request)}`}</span>
+                <span>restarts {p.restarts}</span>
               </span>
             </motion.div>
           ))}
