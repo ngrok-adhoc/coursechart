@@ -92,7 +92,7 @@ The **node controller**, part of kube-controller-manager, checks every node ever
 
 That taint is what moves the pods. Every pod gets a toleration for it by default, with `tolerationSeconds: 300`, so pods stay bound to an unreachable node for 5 minutes in case it comes back. After that they're evicted, and their controllers create replacements on healthy nodes. DaemonSet pods tolerate it forever, because they belong on that node and nowhere else.
 
-<Figure title="Heartbeat, grace period, eviction" caption="Cut node-a's network and watch its Lease go stale. After 50 seconds without a heartbeat the node turns Unknown and gets tainted. Each pod then has until its tolerationSeconds to be evicted: the api pod set 60 seconds to fail over faster, web keeps the default 300. Restore the network before a countdown ends and that pod stays.">
+<Figure title="Heartbeat, grace period, eviction" caption="Cut node-a's network and watch its Lease go stale. After 50 seconds without a heartbeat the node turns Unknown and gets tainted. Each pod then has until its tolerationSeconds to be evicted: the api pod tolerates it for 60 seconds to fail over faster, web keeps the default 300. Restore the network before a countdown ends and that pod stays.">
   <NodeHeartbeat />
 </Figure>
 

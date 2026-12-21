@@ -1230,3 +1230,20 @@ button.cl-part:hover {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* Long tokens like taint keys must wrap instead of widening the figure on phones. */
+.cl > * {
+  min-width: 0;
+}
+.cl-events li span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cl-beat-pod {
+  min-width: 0;
+}
+.cl-beat-pod-name {
+  overflow-wrap: anywhere;
+}
+.cl-countdown span {
+  white-space: nowrap;
+}

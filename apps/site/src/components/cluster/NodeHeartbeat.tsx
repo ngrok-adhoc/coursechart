@@ -254,11 +254,11 @@ export function NodeHeartbeat() {
                             <span className="cl-beat-pod-name">{p.name}</span>
                             <span className="cl-beat-pod-state">{p.state}</span>
                           </div>
-                          <div className="cl-beat-pod-tol">{p.owner === 'DaemonSet' ? 'DaemonSet · tolerates forever' : `tolerationSeconds ${p.tol}`}</div>
+                          <div className="cl-beat-pod-tol">{p.owner === 'DaemonSet' ? 'DaemonSet: no limit' : `tolerates ${p.tol}s`}</div>
                           {left !== null && (
                             <div className="cl-countdown">
                               <div className="cl-countdown-fill" style={{ transform: `scaleX(${left / p.tol!})` }} />
-                              <span>evicted in {clock(left)}</span>
+                              <span>evict in {clock(left)}</span>
                             </div>
                           )}
                         </motion.div>
