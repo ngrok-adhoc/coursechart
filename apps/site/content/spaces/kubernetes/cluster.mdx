@@ -4,12 +4,113 @@ summary: A control plane that keeps a fleet of machines running the workloads yo
 kind: landmark
 icon: ship-wheel
 position: [0, 0]
+sources:
+  - title: Cluster Architecture
+    url: https://kubernetes.io/docs/concepts/architecture/
+  - title: Controllers
+    url: https://kubernetes.io/docs/concepts/architecture/controller/
+  - title: Nodes
+    url: https://kubernetes.io/docs/concepts/architecture/nodes/
+  - title: Kubernetes Scheduler
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/
 ---
 
-Kubernetes runs your containers across many machines, called **nodes**. You describe the state you want, and the **control plane** works continuously to make reality match it.
+Kubernetes runs your containers across a fleet of machines and keeps them running. You don't tell it which machine should start which container. You describe what you want, such as "three copies of this web server, each with half a CPU", and Kubernetes works out where they go, starts them, and replaces them when something breaks.
 
-## Desired state
+That fleet, plus the software that manages it, is a **cluster**. This lesson is the map of one: what its parts are, how they cooperate, and why the whole system is built around one idea, desired state.
 
-You never tell Kubernetes "start this container". You write down "three copies of this app should exist" and it reconciles, restarting or rescheduling whatever drifts.
+## A cluster is a control plane and nodes
 
-Every machine needs an address so the control plane can reach it. That's <Term to="networking/ip-addresses">IP addressing</Term>.
+Every cluster has two halves.
+
+The **control plane** makes the decisions. It holds the record of everything you asked for, decides which machine runs each workload, and notices when reality drifts from the plan. You talk to the cluster through it.
+
+The **nodes** do the work. A node is a physical or virtual machine that runs your containers. Each one runs a small agent, the **kubelet**, that takes orders from the control plane and reports back. A learning cluster on a laptop might have one node; production clusters often have dozens or thousands.
+
+<Figure title="The parts of a cluster" caption="Tap any part to see what it does and where it runs. Dashed parts are optional: clusters outside a cloud have no cloud controllers, and some network plugins replace kube-proxy.">
+  <ClusterMap />
+</Figure>
+
+Notice the API server in the middle. Everything talks to it: you, the scheduler, the controllers and every kubelet. Nothing talks to etcd, the database, except the API server. That single front door is what makes the rest of the design work, and the <Term to="kubernetes/control-plane">control plane</Term> lesson follows a request through it step by step.
+
+## Desired state, not commands
+
+The docs explain Kubernetes with a thermostat. You set the temperature you want: that's the **desired state**. The room has an actual temperature: the **current state**. The thermostat doesn't follow a script. It keeps comparing the two and switches the heating on or off to close the gap.
+
+Kubernetes is built from many small loops like that, called **controllers**. Each one watches one kind of object, compares what you asked for with what exists, and makes a change to move closer. A Deployment controller sees "3 replicas wanted, 2 exist" and creates a pod. The scheduler sees "pod with no node" and picks one. A kubelet sees "pod assigned to me that isn't running" and starts it.
+
+This is why you write Kubernetes configuration as YAML that describes an end state, and why the same file can be applied again and again:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: nginx:1.27
+          resources:
+            requests:
+              cpu: 500m
+```
+
+```sh
+kubectl apply -f web.yaml
+```
+
+Applying the file records your intent. The controllers do the rest, and keep doing it: if a node dies an hour later and takes a pod with it, the count drops to 2, and the loop creates a replacement without anyone running a command.
+
+> A cluster may never sit still. Nodes fail, pods restart, deployments roll out. That's fine: as long as the controllers keep running, they keep pulling the current state back toward the desired one.
+
+## Looking at a cluster
+
+<Term to="kubernetes/kubectl">kubectl</Term> is the command-line client for the API. Two commands give you the lay of the land:
+
+```sh
+kubectl cluster-info
+kubectl get nodes
+```
+
+```text
+NAME           STATUS   ROLES           AGE   VERSION
+cp-1           Ready    control-plane   41d   v1.36.2
+worker-a1b2    Ready    <none>          41d   v1.36.2
+worker-c3d4    Ready    <none>          41d   v1.36.2
+```
+
+Here the control plane runs on its own machine, `cp-1`, and the two workers run everyday workloads. In a managed cloud service you often won't see control plane machines at all, because the provider runs them for you. Either way, every machine your workloads can use shows up as a Node object with a status you can inspect. The <Term to="kubernetes/nodes">nodes</Term> lesson covers what that status means.
+
+## Everything is an object
+
+Every thing in a cluster, from a node to a pod to a Deployment, is an **object** stored by the API server. Objects have a `spec`, the desired state you write, and a `status`, the current state the cluster reports. Controllers live in the gap between the two. The API section of the map, starting with <Term to="kubernetes/objects">objects</Term>, goes deeper.
+
+## Where to go from here
+
+The map around this topic branches out from here:
+
+| Area | What it covers |
+|---|---|
+| **Tooling** | Talking to clusters with kubectl, kubeconfig files and contexts |
+| **Cluster** | The control plane, nodes, and steering pods onto or away from nodes |
+| **Workloads** | <Term to="kubernetes/pods">Pods</Term>, Deployments, Jobs and DaemonSets |
+| **Services** | Stable addresses and DNS names for groups of pods |
+| **The API** | Objects, metadata, conditions and custom resources |
+
+Every machine also needs a network address before any of this can work. That's <Term to="networking/ip-addresses">IP addressing</Term>, over in the Networking space.
+
+## Key takeaways
+
+- A cluster is a control plane that makes decisions and nodes that run containers.
+- All communication goes through the API server, and only the API server touches etcd.
+- You declare desired state. Controllers are loops that keep moving the current state toward it.
+- Applying the same YAML twice is safe: it restates what you want rather than issuing a command.

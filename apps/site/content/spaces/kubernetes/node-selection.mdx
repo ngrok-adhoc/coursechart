@@ -7,6 +7,181 @@ group: cluster
 builds_on: [nodes]
 related: [taints-and-tolerations]
 position: [0, -560]
+sources:
+  - title: Assigning Pods to Nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+  - title: Kubernetes Scheduler
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/
+  - title: Well-Known Labels, Annotations and Taints
+    url: https://kubernetes.io/docs/reference/labels-annotations-taints/
+  - title: Taints and Tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
 ---
 
-Coming soon: a lesson on node selection.
+Most of the time you shouldn't care which node runs a pod. The scheduler already avoids nodes without enough room and spreads replicas out. But sometimes you do care: a database wants a node with fast SSDs, a training job needs a GPU, or two chatty services should sit in the same zone to keep latency down.
+
+Kubernetes gives you a few ways to say so, from a simple label match up to rules about which other pods a pod should sit near. All of them work the same way underneath: they change which nodes the scheduler is allowed to pick, or which ones it prefers.
+
+## How the scheduler picks a node
+
+Every pod without a node goes through the same two steps.
+
+1. **Filter.** The scheduler drops every node that *can't* run the pod: not enough free CPU or memory, a taint the pod doesn't tolerate, a label the pod requires that the node lacks. The nodes left are called *feasible*.
+2. **Score.** It ranks the feasible nodes using scoring rules, such as spreading replicas apart or honouring the pod's preferences, and binds the pod to the highest score. If several nodes tie, it picks one of them at random.
+
+If no node survives the filter, the pod stays `Pending` and the scheduler records why:
+
+```sh
+kubectl describe pod web-5d8c7-xk2lp
+```
+
+The events at the bottom end with a `FailedScheduling` warning from `default-scheduler`:
+
+> 0/4 nodes are available: 1 node(s) had untolerated taint \{gpu: true\}, 3 node(s) didn't match Pod's node affinity/selector.
+
+That message counts how many nodes failed each check, and it's the first place to look when a pod won't start. Everything below adds checks to the filter step or preferences to the score step.
+
+## Labels come first
+
+Every selection rule matches **node labels**. Nodes come with standard ones such as `kubernetes.io/hostname`, `kubernetes.io/os`, `kubernetes.io/arch` and, in clouds, `topology.kubernetes.io/zone`. You add your own:
+
+```sh
+kubectl label node worker-a1b2 disktype=ssd
+kubectl get nodes --show-labels
+```
+
+If you use labels to keep sensitive workloads on trusted machines, pick label keys the kubelet can't change. Otherwise a compromised node could label itself and attract those workloads. With the `NodeRestriction` admission plugin enabled, kubelets can't set labels under the `node-restriction.kubernetes.io/` prefix.
+
+## nodeSelector
+
+The simplest rule. List labels, and the pod only goes to nodes that have *all* of them:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: db
+spec:
+  nodeSelector:
+    disktype: ssd
+  containers:
+    - name: postgres
+      image: postgres:17
+```
+
+That's a hard requirement. If no node has `disktype=ssd`, the pod stays `Pending`.
+
+## Node affinity
+
+Node affinity is nodeSelector with a richer language, in two flavours:
+
+- **`requiredDuringSchedulingIgnoredDuringExecution`**: a hard rule. The scheduler can't place the pod unless it's met, exactly like nodeSelector.
+- **`preferredDuringSchedulingIgnoredDuringExecution`**: a soft rule. The scheduler tries to meet it, and places the pod anyway if it can't.
+
+The long names spell out the timing. *During scheduling* the rule is checked. *During execution* it's ignored: if a node's labels change after the pod lands, the pod keeps running there.
+
+```yaml
+spec:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: topology.kubernetes.io/zone
+                operator: In
+                values: [eu-west-1a, eu-west-1b]
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 80
+          preference:
+            matchExpressions:
+              - key: disktype
+                operator: In
+                values: [ssd]
+```
+
+This pod must run in zone `1a` or `1b`, and would like an SSD.
+
+Expressions use these operators:
+
+| Operator | Matches when |
+|---|---|
+| `In` | The label's value is in the list |
+| `NotIn` | The label's value is not in the list |
+| `Exists` | The node has a label with this key |
+| `DoesNotExist` | The node has no label with this key |
+| `Gt`, `Lt` | The label's value, read as an integer, is greater or less than the given number |
+
+`NotIn` and `DoesNotExist` let you express node *anti*-affinity, "anywhere but there". <Term to="kubernetes/taints-and-tolerations">Taints</Term> are the other way to keep pods off nodes, and work from the node's side instead.
+
+Two rules about combining things trip people up:
+
+- Several entries under `nodeSelectorTerms` are **OR**ed: a node matching any one term is fine. Several expressions inside one `matchExpressions` are **AND**ed: the node must match all of them.
+- If you set both `nodeSelector` and `nodeAffinity`, the node must satisfy **both**.
+
+### Weights
+
+Each preferred rule has a `weight` from 1 to 100. For every feasible node, the scheduler adds up the weights of the preferred rules that node satisfies, and adds that sum to the node's other scores. A node matching a weight-80 rule beats one matching a weight-30 rule, other things being equal. Preferences never rule a node out. They only tip the balance.
+
+## Pod affinity and anti-affinity
+
+Sometimes the right node depends on what's *already running* there. Inter-pod affinity says "put this pod in the same place as pods with label X". Anti-affinity says "keep this pod away from pods with label X".
+
+"Same place" is a **topology domain**, named by `topologyKey`: a node label whose value groups nodes. With `kubernetes.io/hostname` each node is its own domain; with `topology.kubernetes.io/zone` every node in a zone counts as one place.
+
+This Deployment never puts two of its replicas on the same node, so losing one machine only takes out one replica:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-cache
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: store
+  template:
+    metadata:
+      labels:
+        app: store
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: store
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: redis
+          image: redis:7
+```
+
+With only two nodes, the third replica can't go anywhere and stays `Pending`. Use the `preferred` form if you'd rather have it doubled up than not running at all.
+
+Two caveats from the docs: inter-pod rules take a lot of processing and aren't recommended in clusters larger than several hundred nodes, and anti-affinity needs every node to carry the `topologyKey` label, or results get unpredictable.
+
+## Try it
+
+Here's a four-node cluster and a pod template. Each node has labels and one taint you can switch on or off. Set some rules, add pods one at a time, and watch the scheduler filter and score.
+
+<Figure title="Scheduler playground" caption="Things to try: pick nodeSelector gpu and add a pod, then add the gpu toleration. Set required anti-affinity and add five pods. Prefer zone b, then taint node-4 with NoExecute while pods run there. Scores are simplified: real scoring weighs more factors, such as free resources.">
+  <SchedulerPlayground />
+</Figure>
+
+Notice that changing the template doesn't move pods that are already placed. That's the *IgnoredDuringExecution* part. Only a `NoExecute` taint pushes running pods off a node.
+
+## nodeName: skipping the scheduler
+
+You can also set `spec.nodeName` and pick the node yourself. Then the scheduler ignores the pod entirely, and the kubelet on that node tries to run it. That skips every check, including resources and `NoSchedule` taints. If the node doesn't exist, the pod never runs, and if it's out of room, the pod fails with a reason like `OutOfmemory`. It's meant for custom schedulers and special cases. Use a nodeSelector on `kubernetes.io/hostname` instead if you just want one particular node.
+
+## Spreading out
+
+Anti-affinity is all or nothing per domain. When you want something more like "spread these evenly across zones, allowing a difference of one", use **topology spread constraints**, which give finer control over how unevenly pods may be distributed.
+
+## Key takeaways
+
+- The scheduler filters nodes that can't run a pod, then scores the rest. No feasible node means `Pending`, with the reason in the pod's events.
+- `nodeSelector` requires labels. Node affinity adds operators, OR'd terms and soft, weighted preferences.
+- Pod affinity and anti-affinity place pods relative to other pods, within a domain named by `topologyKey`.
+- Rules apply at scheduling time only. Changing labels later doesn't move running pods.

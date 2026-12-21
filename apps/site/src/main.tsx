@@ -20,12 +20,39 @@ import './components/diagrams.css'
 import './components/services.css'
 import './components/tooling/tooling.css'
 import * as workloads from './components/workloads'
+import { ClusterFlow, ClusterMap } from './components/cluster/ClusterDiagram'
+import { DrainPlayground } from './components/cluster/DrainPlayground'
+import { NodeHeartbeat } from './components/cluster/NodeHeartbeat'
+import { SchedulerPlayground } from './components/cluster/SchedulerPlayground'
+import { TolerationMatcher } from './components/cluster/TolerationMatcher'
+import './components/cluster/cluster.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Coursechart
       course={course}
-      components={{ DnsLookup, DnsNames, PodAnatomy, PodLifecycle, PortChain, ServicePorts, ServiceTraffic, ServiceTypes, KubectlRoundTrip, OutputFormats, KubeconfigAnatomy, KubeconfigExplorer, KubeconfigMerge, ...workloads }}
+      components={{
+        DnsLookup,
+        DnsNames,
+        PodAnatomy,
+        PodLifecycle,
+        PortChain,
+        ServicePorts,
+        ServiceTraffic,
+        ServiceTypes,
+        KubectlRoundTrip,
+        OutputFormats,
+        KubeconfigAnatomy,
+        KubeconfigExplorer,
+        KubeconfigMerge,
+        ...workloads,
+        ClusterMap,
+        ClusterFlow,
+        NodeHeartbeat,
+        SchedulerPlayground,
+        TolerationMatcher,
+        DrainPlayground,
+      }}
       storageKey="coursechart-site:progress"
     />
   </StrictMode>,

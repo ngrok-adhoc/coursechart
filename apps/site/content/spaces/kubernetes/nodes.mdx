@@ -7,6 +7,120 @@ group: cluster
 builds_on: [cluster]
 related: [control-plane]
 position: [0, -320]
+sources:
+  - title: Nodes
+    url: https://kubernetes.io/docs/concepts/architecture/nodes/
+  - title: Node Status
+    url: https://kubernetes.io/docs/reference/node/node-status/
+  - title: Leases
+    url: https://kubernetes.io/docs/concepts/architecture/leases/
+  - title: Taints and Tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+  - title: Cluster Architecture
+    url: https://kubernetes.io/docs/concepts/architecture/
+  - title: Well-Known Labels, Annotations and Taints
+    url: https://kubernetes.io/docs/reference/labels-annotations-taints/
 ---
 
-Coming soon: a lesson on nodes.
+A **node** is a machine that runs your pods. It might be a bare-metal server, a cloud VM, or a container on your laptop pretending to be a machine. Kubernetes doesn't care which, as long as it runs three pieces of software and keeps in touch with the <Term to="kubernetes/control-plane">control plane</Term>.
+
+Nodes are where everything you deploy actually happens, so how Kubernetes tracks them matters. It decides where new pods can go, and what happens to running pods when a machine fails.
+
+## What runs on a node
+
+| Component | What it does |
+|---|---|
+| **kubelet** | The agent. Watches the API server for pods assigned to this node, makes sure their containers run and stay healthy, and reports status back |
+| **Container runtime** | Pulls images and runs containers. containerd and CRI-O are common. The kubelet drives it through the Container Runtime Interface |
+| **kube-proxy** | Keeps network rules on the node so traffic to a <Term to="kubernetes/services">Service</Term> reaches its pods. Optional: some network plugins replace it |
+
+The kubelet only manages containers that Kubernetes created. Anything else on the machine, such as system daemons or a container you started by hand, is invisible to it.
+
+## A node is an object
+
+Each machine shows up in the API as a **Node object**. Usually the kubelet creates it: when it starts, it registers itself with the API server under the machine's name, along with its labels, capacity and, optionally, taints.
+
+```sh
+kubectl get nodes -o wide
+kubectl describe node worker-a1b2
+```
+
+The Node object is a record of the machine, not the machine itself. If the kubelet stops, the object stays, and the control plane keeps checking whether it comes back healthy. Only deleting the object stops that checking. Node names must be unique, and Kubernetes assumes a node with the same name is the same machine, so replace a machine by deleting its Node object first, not by reusing the name.
+
+### Labels
+
+Nodes carry labels like any other object, and the kubelet fills in a standard set:
+
+```yaml
+metadata:
+  labels:
+    kubernetes.io/hostname: worker-a1b2
+    kubernetes.io/os: linux
+    kubernetes.io/arch: arm64
+    topology.kubernetes.io/zone: eu-west-1b
+    node.kubernetes.io/instance-type: m7g.large
+```
+
+These are how you aim pods at particular machines, which the <Term to="kubernetes/node-selection">node selection</Term> lesson covers. You can add your own with `kubectl label node worker-a1b2 disktype=ssd`.
+
+### Capacity and allocatable
+
+A node reports its **capacity**, the CPU, memory and pod slots the machine has, and its **allocatable**, what's left for pods after reserving room for the operating system and the kubelet itself. The scheduler places pods by their resource *requests*, and won't put a pod on a node where the requests of everything already there plus the new pod would exceed allocatable.
+
+### Conditions
+
+The node's status also carries **conditions**, each `True`, `False` or `Unknown`:
+
+| Condition | True means |
+|---|---|
+| `Ready` | Healthy and accepting pods. `Unknown` means the control plane hasn't heard from it lately |
+| `MemoryPressure` | Memory on the node is running low |
+| `DiskPressure` | Disk space is running low |
+| `PIDPressure` | Too many processes are running |
+| `NetworkUnavailable` | The node's network isn't configured correctly |
+
+`Ready` is the one to watch. When `kubectl get nodes` says `NotReady`, it's reporting this condition.
+
+## Heartbeats
+
+How does the control plane know a node is alive? The kubelet sends **heartbeats** in two ways:
+
+- **A Lease.** Every node has a matching Lease object in the `kube-node-lease` namespace. Every 10 seconds the kubelet renews it by updating `spec.renewTime`. A Lease is tiny, so this is cheap even with thousands of nodes.
+- **Node status.** The kubelet also updates the Node's `.status`, but only when something changes or every 5 minutes.
+
+The **node controller**, part of kube-controller-manager, checks every node every 5 seconds. If a node's heartbeats stop for longer than the grace period, 50 seconds by default, it sets `Ready` to `Unknown` and taints the node with `node.kubernetes.io/unreachable:NoExecute`.
+
+That taint is what moves the pods. Every pod gets a toleration for it by default, with `tolerationSeconds: 300`, so pods stay bound to an unreachable node for 5 minutes in case it comes back. After that they're evicted, and their controllers create replacements on healthy nodes. DaemonSet pods tolerate it forever, because they belong on that node and nowhere else.
+
+<Figure title="Heartbeat, grace period, eviction" caption="Cut node-a's network and watch its Lease go stale. After 50 seconds without a heartbeat the node turns Unknown and gets tainted. Each pod then has until its tolerationSeconds to be evicted: the api pod set 60 seconds to fail over faster, web keeps the default 300. Restore the network before a countdown ends and that pod stays.">
+  <NodeHeartbeat />
+</Figure>
+
+A few things the figure shows that are easy to miss:
+
+- **The pods on the lost node may still be running.** The control plane can't reach the kubelet to tell it to stop them. The evicted pods sit in `Terminating` until the node comes back or someone removes them.
+- **You can tune failover per pod.** A pod with lots of local state might set a long `tolerationSeconds` and hope the network heals. A stateless one might set a short one to move quickly.
+- **Recovery is automatic.** When heartbeats resume, the node controller sets `Ready` back to `True` and removes the taint.
+
+```yaml
+tolerations:
+  - key: node.kubernetes.io/unreachable
+    operator: Exists
+    effect: NoExecute
+    tolerationSeconds: 60
+```
+
+The <Term to="kubernetes/taints-and-tolerations">taints and tolerations</Term> lesson explains how that matching works.
+
+## When many nodes fail at once
+
+If a whole zone loses its connection to the control plane, evicting every pod at full speed could overload whatever is left. So the node controller limits itself. Normally it evicts pods from at most one node every 10 seconds. If at least 55% of the nodes in a zone are unhealthy, it slows down further, and in small clusters of 50 nodes or fewer it stops evicting altogether. If every node in the cluster looks unhealthy, it assumes the control plane is the one cut off, and evicts nothing.
+
+This is one reason to spread nodes across availability zones: when a whole zone fails, its workloads can move to the zones that are still healthy.
+
+## Key takeaways
+
+- A node runs a kubelet, a container runtime and usually kube-proxy.
+- Each machine is a Node object with labels, capacity, allocatable and conditions.
+- Kubelets renew a Lease every 10 seconds. After 50 seconds of silence the node becomes `Unknown` and gets a `NoExecute` taint.
+- Pods tolerate that taint for 300 seconds by default, then get evicted and replaced elsewhere.
