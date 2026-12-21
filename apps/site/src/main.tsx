@@ -27,6 +27,7 @@ import { SchedulerPlayground } from './components/cluster/SchedulerPlayground'
 import { TolerationMatcher } from './components/cluster/TolerationMatcher'
 import './components/cluster/cluster.css'
 import * as api from './components/api'
+import * as rollouts from './components/rollouts'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -54,6 +55,7 @@ createRoot(document.getElementById('root')!).render(
         TolerationMatcher,
         DrainPlayground,
         ...api,
+        ...rollouts,
       }}
       storageKey="coursechart-site:progress"
     />
