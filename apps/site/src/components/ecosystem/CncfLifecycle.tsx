@@ -14,7 +14,7 @@ const STAGES: { id: Stage; title: string; means: string; enter: string }[] = [
     id: 'incubating',
     title: 'Incubating',
     means: 'Stable enough for production, with versioned APIs and real adopters the TOC has checked.',
-    enter: 'Apply with self-assessed technical and governance reviews. A TOC sponsor runs due diligence and interviews 5 to 7 adopters.',
+    enter: 'Apply with self-assessed technical and governance reviews. A TOC sponsor runs due diligence, including interviews with at least three of the 5 to 7 adopters the project names.',
   },
   {
     id: 'graduated',

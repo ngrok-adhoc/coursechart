@@ -53,7 +53,7 @@ const STEPS: Step[] = [
   {
     title: 'kubeadm init',
     on: 'cp-1',
-    cmd: 'kubeadm init --pod-network-cidr=10.244.0.0/16',
+    cmd: 'kubeadm init --control-plane-endpoint=k8s-api.example.internal:6443 \\\n  --pod-network-cidr=10.244.0.0/16',
     text: 'kubeadm checks the machine, generates certificates, writes the control plane as static pod manifests that the kubelet starts, then adds CoreDNS and kube-proxy. It prints a kubeadm join command with a fresh token.',
     phases: true,
     machines: [{ name: 'cp-1', kubelet: 'running', pods: [...STATIC, 'kube-proxy', 'coredns', 'coredns'], status: 'NotReady' }, idle('worker-1'), idle('worker-2')],
@@ -68,7 +68,7 @@ const STEPS: Step[] = [
   {
     title: 'kubeadm join',
     on: 'worker-1, worker-2',
-    cmd: 'kubeadm join 10.0.0.10:6443 --token abcdef.0123456789abcdef \\\n  --discovery-token-ca-cert-hash sha256:<hash>',
+    cmd: 'kubeadm join k8s-api.example.internal:6443 --token abcdef.0123456789abcdef \\\n  --discovery-token-ca-cert-hash sha256:<hash>',
     text: 'Each worker uses the token to authenticate to the API server, and the hash to check it is talking to the right cluster. Its kubelet gets its own certificate and registers the node.',
     machines: [
       { name: 'cp-1', kubelet: 'running', pods: [...STATIC, 'kube-proxy', 'cni', 'coredns', 'coredns'], status: 'Ready' },

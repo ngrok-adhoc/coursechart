@@ -86,7 +86,7 @@ type Term = { kind: 'plan' | 'apply'; changes: Change[]; drift: boolean; done: n
  * infrastructure, including drift from a change made outside Terraform. Lessons use it as <TerraformPlan />.
  */
 export function TerraformPlan() {
-  const [config, setConfig] = useState<Config>({ version: '1.35', size: 3, type: 'm7i.large', addon: true })
+  const [config, setConfig] = useState<Config>({ version: '1.36', size: 3, type: 'm7i.large', addon: true })
   const [real, setReal] = useState<World>(EMPTY)
   const [state, setState] = useState<World>(EMPTY)
   const [term, setTerm] = useState<Term>(null)
@@ -146,7 +146,7 @@ export function TerraformPlan() {
             <label className="dg-field">
               version
               <div className="dg-segment">
-                {['1.35', '1.36'].map((v) => (
+                {['1.36', '1.37'].map((v) => (
                   <button key={v} type="button" className={config.version === v ? 'is-on' : undefined} onClick={() => set({ version: v })} disabled={running}>
                     {v}
                   </button>

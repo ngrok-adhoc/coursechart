@@ -50,6 +50,20 @@ const BOXES: Record<Mode, { id: string; title: string; note: string; main?: bool
   ],
 }
 
+/** The servers each datastore needs for a control plane that survives losing one of them. */
+const TOPOLOGY: Record<Store, { servers: number; member: string; db?: boolean }> = {
+  sqlite: { servers: 1, member: 'sqlite file' },
+  etcd: { servers: 3, member: 'etcd member' },
+  external: { servers: 2, member: 'stateless', db: true },
+}
+
+function apiState(store: Store, down: boolean): { up: boolean; text: string } {
+  if (!down) return { up: true, text: store === 'etcd' ? 'API up · etcd 3/3' : 'API up' }
+  if (store === 'sqlite') return { up: false, text: 'API down · the only server is gone' }
+  if (store === 'etcd') return { up: true, text: 'API up · etcd 2/3, still a majority' }
+  return { up: true, text: 'API up · server-2 answers, state is in the database' }
+}
+
 const MODES: { id: Mode; label: string }[] = [
   { id: 'kubeadm', label: 'kubeadm node' },
   { id: 'server', label: 'k3s server' },
@@ -63,6 +77,9 @@ const MODES: { id: Mode; label: string }[] = [
 export function K3sBinary() {
   const [mode, setMode] = useState<Mode>('kubeadm')
   const [store, setStore] = useState<Store>('sqlite')
+  const [down, setDown] = useState(false)
+  const topo = TOPOLOGY[store]
+  const api = apiState(store, down)
 
   const label = (p: Part) => (p.id === 'store' && mode === 'server' ? STORE[store] : p.label[mode]!)
 
@@ -81,7 +98,10 @@ export function K3sBinary() {
             <span>datastore</span>
             <span className="dg-segment" role="radiogroup" aria-label="Datastore">
               {(Object.keys(STORE) as Store[]).map((s) => (
-                <button key={s} type="button" role="radio" aria-checked={s === store} className={s === store ? 'is-on' : undefined} onClick={() => setStore(s)}>
+                <button key={s} type="button" role="radio" aria-checked={s === store} className={s === store ? 'is-on' : undefined} onClick={() => {
+                    setStore(s)
+                    setDown(false)
+                  }}>
                   {s}
                 </button>
               ))}
@@ -118,15 +138,58 @@ export function K3sBinary() {
         </div>
       </LayoutGroup>
 
+      {mode === 'server' && (
+        <section className="sp-k3s-topo" aria-label="Cluster layout for this datastore">
+          <div className="sp-k3s-topo-head">
+            <span className="sp-caption">the whole cluster</span>
+            <span className={`sp-k3s-api${api.up ? '' : ' is-down'}`}>{api.text}</span>
+          </div>
+          <div className="sp-k3s-machines">
+            {Array.from({ length: topo.servers }, (_, i) => {
+              const off = down && i === 0
+              return (
+                <motion.div layout key={`${store}-s${i}`} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className={`sp-k3s-machine is-server${off ? ' is-off' : ''}`}>
+                  <strong>server-{i + 1}</strong>
+                  <span>{off ? 'powered off' : topo.member}</span>
+                </motion.div>
+              )
+            })}
+            {topo.db && (
+              <motion.div layout key="db" initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} className="sp-k3s-machine is-db">
+                <strong>database</strong>
+                <span>MySQL or Postgres</span>
+              </motion.div>
+            )}
+            {[1, 2].map((n) => (
+              <motion.div layout key={`a${n}`} className="sp-k3s-machine is-agent">
+                <strong>agent-{n}</strong>
+                <span>{api.up ? 'pods running' : 'pods still run'}</span>
+              </motion.div>
+            ))}
+          </div>
+          <div className="dg-actions">
+            <button type="button" onClick={() => setDown((d) => !d)}>
+              {down ? 'Power server-1 back on' : 'Power off server-1'}
+            </button>
+          </div>
+        </section>
+      )}
+
       <p className="dg-note" aria-live="polite">
         {mode === 'kubeadm'
           ? 'Eight separate pieces to run and upgrade, and five jobs nobody has done yet: networking, ingress, load balancers, storage and metrics.'
           : mode === 'server'
             ? store === 'sqlite'
-              ? 'One server with sqlite, the default. Simple, but that one machine is the whole control plane.'
+              ? down
+                ? 'With sqlite the one server is the whole control plane. Pods on the agents keep running, but nothing can be scheduled, scaled or replaced until it’s back.'
+                : 'One server with sqlite, the default. Simple, but that one machine is the whole control plane.'
               : store === 'etcd'
-                ? 'Embedded etcd: start the first server with --cluster-init, then join more. Use an odd number, three or more, to keep quorum.'
-                : 'An external database holds the state, so the k3s servers themselves keep nothing that can’t be replaced.'
+                ? down
+                  ? 'Two of three etcd members still agree, so the API keeps working. Lose a second server and it stops.'
+                  : 'Embedded etcd: start the first server with --cluster-init, then join more. Use an odd number, three or more, to keep quorum.'
+                : down
+                  ? 'Any server can answer, because the state lives in the database. Now the database is the part to keep highly available.'
+                  : 'An external database holds the state, so the k3s servers themselves keep nothing that can’t be replaced.'
             : 'An agent runs only what a worker needs. It joins a server with a URL and a token, and runs your pods.'}
       </p>
     </div>

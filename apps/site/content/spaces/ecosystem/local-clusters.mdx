@@ -134,7 +134,7 @@ minikube dashboard
 
 minikube's addons install common extras with one command, and it bundles the Kubernetes Dashboard. It also solves a problem the others leave to you: a `type: LoadBalancer` Service stays `<pending>` on a laptop because there's no cloud to create a load balancer. Run `minikube tunnel` in a separate terminal and those Services get a reachable IP.
 
-Profiles let you keep several clusters side by side, such as one on an older version. minikube accepts any of the three latest minor versions:
+Profiles let you keep several clusters side by side, such as one on an older version. minikube officially supports the three latest minor versions, and each release accepts a wider range; older ones need `--force`:
 
 ```sh
 minikube start -p aged --kubernetes-version=v1.36.4

@@ -10,7 +10,8 @@ const LEVELS: { id: Level; label: string }[] = [
 const TOTAL = COUNTS.graduated + COUNTS.incubating + COUNTS.sandbox
 
 /**
- * A map of CNCF projects by maturity level and area. Filter it, and pick a project to see what it does.
+ * CNCF projects grouped by area, one constellation each, with brighter stars for more mature projects.
+ * Filter by level, focus on an area, and pick a project to see what it does.
  * Lessons use it as <CncfGalaxy />.
  */
 export function CncfGalaxy() {
@@ -38,38 +39,40 @@ export function CncfGalaxy() {
         ))}
       </div>
       <div className="eco-funnel-note">
-        {TOTAL} CNCF projects. Tap a level to filter.{level === 'sandbox' && ' Below is a sample of the sandbox.'}
+        {TOTAL} CNCF projects. Tap a level to filter, or an area to focus on it.{level !== 'graduated' && level !== 'incubating' && ' Sandbox projects below are a sample.'}
       </div>
 
-      <div className="eco-areas" role="group" aria-label="Area">
-        <button type="button" className={!area ? 'is-on' : undefined} onClick={() => setArea(null)}>
-          every area
-        </button>
-        {AREAS.map((a) => (
-          <button key={a} type="button" className={area === a ? 'is-on' : undefined} onClick={() => setArea(area === a ? null : a)}>
-            {a}
-          </button>
-        ))}
-      </div>
-
-      <div className="eco-sky">
+      <div className={`eco-sky${area ? ' is-focused' : ''}`}>
         <AnimatePresence initial={false} mode="popLayout">
-          {shown.map((p) => (
-            <motion.button
-              key={p.name}
-              layout
-              type="button"
-              className={`eco-star lvl-${p.level}${p.name === pick ? ' is-picked' : ''}`}
-              onClick={() => setPick(p.name)}
-              initial={{ opacity: 0, scale: 0.6 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.6 }}
-              transition={{ duration: 0.25 }}
-            >
-              <i aria-hidden />
-              {p.name}
-            </motion.button>
-          ))}
+          {AREAS.filter((a) => !area || a === area).map((a) => {
+            const stars = shown.filter((p) => p.area === a)
+            if (stars.length === 0) return null
+            return (
+              <motion.section key={a} layout className="eco-const" aria-label={a} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                <button type="button" className="eco-const-head" aria-pressed={area === a} onClick={() => setArea(area === a ? null : a)}>
+                  <span>{a}</span>
+                  <span className="eco-const-count">{area === a ? 'show every area' : stars.length}</span>
+                </button>
+                <div className="eco-const-stars">
+                  {stars.map((p) => (
+                    <motion.button
+                      key={p.name}
+                      layout
+                      type="button"
+                      className={`eco-star lvl-${p.level}${p.name === pick ? ' is-picked' : ''}`}
+                      onClick={() => setPick(p.name)}
+                      initial={{ opacity: 0, scale: 0.6 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={{ duration: 0.25 }}
+                    >
+                      <i aria-hidden />
+                      {p.name}
+                    </motion.button>
+                  ))}
+                </div>
+              </motion.section>
+            )
+          })}
         </AnimatePresence>
         {shown.length === 0 && <div className="eco-empty">No projects in this sample match.</div>}
       </div>
