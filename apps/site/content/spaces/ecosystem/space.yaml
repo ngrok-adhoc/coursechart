@@ -1,0 +1,16 @@
+title: Ecosystem
+tagline: Creating clusters and the tools teams run around them
+accent: "#5fd4a0"
+order: 4
+groups:
+  clusters:
+    title: Creating clusters
+    icon: hammer
+  delivery:
+    title: Packaging
+    icon: anchor
+    color: "#8fd4ff"
+  cncf:
+    title: CNCF
+    icon: orbit
+    color: "#c39bff"
