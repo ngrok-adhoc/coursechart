@@ -1384,7 +1384,7 @@
 }
 .cc-figure-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 10px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--cc-border);
@@ -1393,6 +1393,10 @@
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--cc-text);
+}
+.cc-figure-index {
+  flex: none;
+  white-space: nowrap;
 }
 .cc-figure-index::before {
   content: 'FIG ' counter(cc-figure, decimal-leading-zero);
