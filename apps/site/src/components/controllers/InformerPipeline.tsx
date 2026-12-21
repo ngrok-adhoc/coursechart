@@ -248,6 +248,7 @@ export function InformerPipeline() {
             </ul>
             <ol className="ct-chips ct-outbox" aria-label="Changes waiting to stream">
               <AnimatePresence>{s.outbox.map((ev) => <EventChip key={ev.id} ev={ev} />)}</AnimatePresence>
+              {!s.outbox.length && <li className="ct-empty">watch stream idle</li>}
             </ol>
           </section>
 

@@ -221,10 +221,15 @@
   box-shadow: 0 0 22px -4px var(--ct-c);
 }
 .ct-outbox {
+  flex-wrap: nowrap;
+  overflow: hidden;
   margin-top: 8px !important;
+  padding-top: 8px !important;
+  border-top: 1px dashed var(--cc-border);
+  mask-image: linear-gradient(90deg, #000 80%, transparent);
 }
-.ct-outbox:empty {
-  display: none;
+.ct-outbox > * {
+  flex: none;
 }
 
 /* Informer pipeline */
@@ -275,7 +280,90 @@
   font: 11px var(--cc-mono);
 }
 
+/* Level- vs edge-triggered */
+.ct-lv-spec {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+.ct-lv-spec .ct-head {
+  margin: 0;
+}
+.ct-lv-spec code {
+  font-size: 13px;
+  color: var(--cc-muted);
+}
+.ct-lv-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.ct-lv-panel {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.ct-lv-panel.is-ok {
+  --ct-c: var(--ct-good);
+}
+.ct-lv-panel.is-off {
+  --ct-c: var(--ct-bad);
+  box-shadow: 0 0 26px -14px var(--ct-bad);
+}
+.ct-lv-panel.is-stopped {
+  border-style: dashed;
+}
+.ct-lv-panel .ct-head {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.ct-lv-panel .ct-head small {
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+.ct-lv-pods {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 52px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.ct-lv-pod {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--ct-controller) 70%, transparent);
+  background: color-mix(in srgb, var(--ct-controller) 22%, transparent);
+  box-shadow: 0 0 10px -3px var(--ct-controller);
+}
+.ct-lv-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 8px;
+  font: 11.5px var(--cc-mono);
+  color: var(--cc-muted);
+}
+.ct-lv .ct-log {
+  min-height: 96px;
+  font-size: 12px;
+}
+
 @media (max-width: 640px) {
+  .ct-lv-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ct-rs-grid > .ct-code {
+    max-height: 250px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   .ct-pipe-grid {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: 'server' 'reflector' 'cache' 'queue' 'worker';
@@ -459,8 +547,11 @@
   background: var(--cc-code-background);
   color: var(--cc-code-foreground);
   font: 11px/1.6 var(--cc-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
+  /* Lines never wrap mid-identifier: the pane scrolls sideways instead, and every line stretches to the widest one. */
+  display: grid;
+  grid-template-columns: minmax(100%, max-content);
+  overflow-x: auto;
 }
 .ct-code-line {
   position: relative;

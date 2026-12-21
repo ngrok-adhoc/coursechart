@@ -41,7 +41,7 @@ func (r *WebsiteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 
 ## Step through a reconcile
 
-<Figure title="One Reconcile, four situations" caption="Step through each scenario. The left side is the reconcile function, the right side is what is stored in the cluster after each step. Watch how each pass ends, and what starts the next one.">
+<Figure title="Reconcile, step by step" caption="Step through each scenario. The left side is the reconcile function, the right side is what is stored in the cluster after each step. Watch how each pass ends, and what starts the next one.">
   <ReconcileStepper />
 </Figure>
 
@@ -58,6 +58,14 @@ The same function handled a new Website, a deleted Deployment, a write conflict 
 The request doesn't say what happened. The controller-runtime docs spell it out: if you're responding to a pod being deleted, the request won't say so; the reconcile observes the pod is missing when it reads the cluster's state.
 
 That shapes how you write the function. The controller-runtime FAQ answers the question "how do I have different logic for create, update and delete?" with: you should not. A reconcile reads all the state it needs and writes what's missing, every time. That makes it correct after missed events, merged events, restarts and resyncs, because all of those look the same: here is a name, make it right.
+
+The difference shows up as soon as events go missing or arrive twice. Both controllers below manage the same Website. One applies whatever each event says changed. The other ignores what the event says and compares the spec with the pods that exist.
+
+<Figure title="Level against edge" caption="Scale and delete pods while both run: they agree. Now stop the controllers, scale up and delete a pod, then start them again. Last, deliver an event twice. Only the edge-triggered side drifts, and nothing it does later brings it back.">
+  <LevelVsEdge />
+</Figure>
+
+In a real cluster the watch replays what a controller missed while the history lasts, as <Term to="controllers/informers">Informers</Term> explains. But a relist, a restart, a resync or a dropped connection can still merge, repeat or skip changes, and a level-triggered reconcile is correct in all of those cases without knowing which one happened.
 
 In practice, reconcile functions are **idempotent**. Running one twice in a row does nothing the second time. That rules out a few habits:
 

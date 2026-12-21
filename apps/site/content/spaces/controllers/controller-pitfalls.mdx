@@ -24,11 +24,13 @@ sources:
     url: https://kubernetes.io/docs/concepts/architecture/garbage-collection/
   - title: Kubebuilder book, good practices
     url: https://book.kubebuilder.io/reference/good-practices
+  - title: Extend the Kubernetes API with CustomResourceDefinitions
+    url: https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/
 ---
 
 Most controller bugs come from forgetting one of three facts: the cache lags behind the API server, every write is an event, and only the queue should wait or retry. The figure plays seven common mistakes next to their fixes.
 
-<Figure title="Seven ways to break a controller" caption="Pick a pitfall and watch the buggy version play out, then switch to the fix. The counter shows what goes wrong.">
+<Figure title="Seven controller bugs" caption="Pick a pitfall and watch the buggy version play out, then switch to the fix. The counter shows what goes wrong.">
   <PitfallLab />
 </Figure>
 
@@ -57,6 +59,8 @@ Most controller bugs come from forgetting one of three facts: the cache lags beh
 **Cross-namespace owners.** An owner reference to an object in another namespace isn't rejected. The garbage collector treats the owner as missing and may delete the child. Owners must be in the same namespace, or cluster-scoped.
 
 **Finalizers with nothing behind them.** A finalizer added by a controller that is later uninstalled leaves every object stuck in Terminating. Only add one for real outside cleanup, and remove it on every path once that's done.
+
+**Deleting the CRD to reinstall.** Deleting a CustomResourceDefinition deletes every object of that kind with it, and recreating the CRD brings back an empty kind. In a Kubebuilder project, `make uninstall` and `make undeploy` both delete the CRDs. Upgrade a CRD by applying the new version over the old one, never by deleting it first.
 
 **Branching on the event.** Reconcile doesn't know whether it was called for a create, an update or a delete, and trying to find out leads to state that drifts. Read everything and compute the whole desired state on every pass.
 

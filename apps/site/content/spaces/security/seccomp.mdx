@@ -60,7 +60,7 @@ A container with `privileged: true` always runs unconfined, whatever profile it 
 
 Each profile below comes from the kubernetes.io tutorial, which runs a small HTTP echo server under each one. Watch its syscalls pass the filter, then let an attacker who got a shell try a few classic first moves.
 
-<Figure title="Syscalls through the filter" caption="Each row is one syscall on its way to the kernel. Compare Unconfined and RuntimeDefault with the attacker on: unshare, keyctl and io_uring_setup only stop at the filter. mount fails either way, because the container lacks CAP_SYS_ADMIN. audit.json logs everything, violation.json stops the server from starting.">
+<Figure title="The seccomp filter" caption="Each row is one syscall on its way to the kernel. Compare Unconfined and RuntimeDefault with the attacker on: unshare, keyctl and io_uring_setup only stop at the filter. mount fails either way, because the container lacks CAP_SYS_ADMIN. audit.json logs everything, violation.json stops the server from starting.">
   <SyscallFilter />
 </Figure>
 

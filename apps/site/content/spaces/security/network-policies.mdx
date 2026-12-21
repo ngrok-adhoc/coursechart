@@ -109,6 +109,12 @@ The third row is the classic trap. These two rules differ by one dash:
           app: prometheus
 ```
 
+Flip between the two versions and see who gets in. The policy is meant to let only the monitoring namespace's Prometheus scrape the api.
+
+<Figure title="One dash, two meanings" caption="Switch between one entry and two. Each pod shows whether it matches the namespace label and the app label, and the pods the rule lets through to api glow green.">
+  <PeerSelector />
+</Figure>
+
 A policy can't name a namespace directly, but the control plane gives every namespace the label `kubernetes.io/metadata.name` with its name, so selecting on that label works. Use `ipBlock` for addresses outside the cluster. Pod addresses change all the time, and traffic that passes through a load balancer or a node port may reach the policy with a rewritten source address.
 
 Ports can be a number, a named container port, or a range with `endPort`, and `protocol` defaults to TCP.

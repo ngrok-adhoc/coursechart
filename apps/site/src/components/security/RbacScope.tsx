@@ -53,7 +53,11 @@ export function RbacScope() {
         {combos.map((c) => (
           <button key={c.id} type="button" role="radio" aria-checked={c.id === id} className={`rs-combo${c.id === id ? ' is-on' : ''}${c.id === 'role-crb' ? ' is-bad' : ''}`} onClick={() => setId(c.id)}>
             <span>{c.role}</span>
-            <small>+ {c.binding}</small>
+            <small>
+              {`+\u00a0${c.binding.replace('RoleBinding', '')}`}
+              <wbr />
+              RoleBinding
+            </small>
           </button>
         ))}
       </div>

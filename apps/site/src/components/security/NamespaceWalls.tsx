@@ -97,18 +97,33 @@ export function NamespaceWalls() {
   const blocked = probe.blocked(t)
   const box = useRef<HTMLDivElement>(null)
   const spots = useRef<Partial<Record<Spot, HTMLElement | null>>>({})
-  const [path, setPath] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
+  const wallB = useRef<HTMLDivElement>(null)
+  const [path, setPath] = useState<{ x1: number; y1: number; x2: number; y2: number; sx: number; sy: number } | null>(null)
 
   useLayoutEffect(() => {
     const measure = () => {
       const root = box.current
       const a = probe.from && spots.current[probe.from]
       const b = probe.to && spots.current[probe.to]
-      if (!root || !a || !b) return setPath(null)
+      const wall = probe.to === 'cluster' ? b : wallB.current
+      if (!root || !a || !b || !wall) return setPath(null)
       const r = root.getBoundingClientRect()
       const ra = a.getBoundingClientRect()
       const rb = b.getBoundingClientRect()
-      setPath({ x1: ra.left + ra.width / 2 - r.left, y1: ra.top + ra.height / 2 - r.top, x2: rb.left + rb.width / 2 - r.left, y2: rb.top + rb.height / 2 - r.top })
+      const x1 = ra.left + ra.width / 2 - r.left
+      const y1 = ra.top + ra.height / 2 - r.top
+      const x2 = rb.left + rb.width / 2 - r.left
+      const y2 = rb.top + rb.height / 2 - r.top
+      // Where the line first enters the wall's box: a refused action stops on that edge.
+      const w = wall.getBoundingClientRect()
+      let enter = 0
+      for (const [p0, d, lo, hi] of [
+        [x1, x2 - x1, w.left - r.left, w.right - r.left],
+        [y1, y2 - y1, w.top - r.top, w.bottom - r.top],
+      ]) {
+        if (d !== 0) enter = Math.max(enter, Math.min((lo - p0) / d, (hi - p0) / d))
+      }
+      setPath({ x1, y1, x2, y2, sx: x1 + (x2 - x1) * enter, sy: y1 + (y2 - y1) * enter })
     }
     measure()
     const ro = new ResizeObserver(measure)
@@ -123,7 +138,7 @@ export function NamespaceWalls() {
   const flood = id === 'cpu' ? (t.quota ? 1 : 3) : 0
   const squeezed = id === 'cpu' && !t.quota
 
-  const stopAt = (p: NonNullable<typeof path>) => ({ x: p.x1 + (p.x2 - p.x1) * 0.62, y: p.y1 + (p.y2 - p.y1) * 0.62 })
+  const stopAt = (p: NonNullable<typeof path>) => ({ x: p.sx, y: p.sy })
 
   return (
     <div className="dg sx nw">
@@ -162,7 +177,7 @@ export function NamespaceWalls() {
               web <small>Deployment</small>
             </span>
           </div>
-          <div className={`nw-ns is-b${blocked && probe.to && probe.to !== 'cluster' && probe.to !== 'kernel' ? ' is-shut' : ''}`}>
+          <div ref={wallB} className={`nw-ns is-b${blocked && probe.to && probe.to !== 'cluster' && probe.to !== 'kernel' ? ' is-shut' : ''}`}>
             <div className="nw-ns-head">namespace team-b</div>
             <span className={`nw-chip${id === 'names' ? ' is-same' : ''}`} ref={ref('webB')}>
               web <small>Deployment</small>

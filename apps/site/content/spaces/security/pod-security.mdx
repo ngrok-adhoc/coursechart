@@ -134,7 +134,7 @@ metadata:
   name: team-a
   labels:
     pod-security.kubernetes.io/enforce: baseline
-    pod-security.kubernetes.io/enforce-version: v1.37
+    pod-security.kubernetes.io/enforce-version: v1.38
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/audit: restricted
 ```
@@ -143,7 +143,7 @@ The optional `-version` labels pin a level to the rules from one Kubernetes rele
 
 Try it below. Pick the namespace's levels, tap lines of the spec on and off, and apply it as a bare Pod or as a Deployment.
 
-<Figure title="Admission against the standards" caption="Start by applying the plain pod: it passes baseline and warns about restricted. Add hostNetwork to get it rejected, then switch to Deployment and see where the rejection goes. Then add the four restricted lines and set enforce to restricted.">
+<Figure title="Pod Security admission" caption="Start by applying the plain pod: it passes baseline and warns about restricted. Add hostNetwork to get it rejected, then switch to Deployment and see where the rejection goes. Then add the four restricted lines and set enforce to restricted.">
   <PodSecurityCheck />
 </Figure>
 
