@@ -864,7 +864,7 @@ pre.sx-code {
   gap: 10px;
   min-width: 0;
 }
-.ps2-yaml {
+.sx pre.ps2-yaml {
   font-size: 11.5px;
 }
 .ps2-comment {
