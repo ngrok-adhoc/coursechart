@@ -28,6 +28,7 @@ import { TolerationMatcher } from './components/cluster/TolerationMatcher'
 import './components/cluster/cluster.css'
 import * as api from './components/api'
 import * as rollouts from './components/rollouts'
+import * as config from './components/config'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -56,6 +57,7 @@ createRoot(document.getElementById('root')!).render(
         DrainPlayground,
         ...api,
         ...rollouts,
+        ...config,
       }}
       storageKey="coursechart-site:progress"
     />
