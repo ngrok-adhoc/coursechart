@@ -1,11 +1,164 @@
 ---
 title: Patching resources
-summary: Change one field of a live object with kubectl patch, edit and set.
+summary: Change a few fields of a live object with kubectl patch, edit and set, and pick the right patch type.
 kind: topic
 icon: bandage
 group: workflows
 builds_on: [applying]
 position: [-480, 1140]
+sources:
+  - title: Update API Objects in Place Using kubectl patch
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/update-api-object-kubectl-patch/
+  - title: kubectl patch
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_patch/
+  - title: kubectl edit
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_edit/
+  - title: Strategic Merge Patch (Kubernetes contributor docs)
+    url: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/strategic-merge-patch.md
+  - title: "RFC 7386: JSON Merge Patch"
+    url: https://www.rfc-editor.org/rfc/rfc7386
+  - title: "RFC 6902: JSON Patch"
+    url: https://www.rfc-editor.org/rfc/rfc6902
+  - title: Server-Side Apply
+    url: https://kubernetes.io/docs/reference/using-api/server-side-apply/
+  - title: kubectl Quick Reference
+    url: https://kubernetes.io/docs/reference/kubectl/quick-reference/
 ---
 
-Coming soon: a lesson on patching resources.
+Applying a manifest describes a whole object. Often you want to change one field of a live object and leave the rest alone: pause a CronJob, bump an image during an incident, add a label so a Service picks a pod up. That's a **patch**: a request that names only the fields to change. kubectl sends one for `kubectl patch`, and also for `edit`, `set`, `label`, `scale` and `apply` itself.
+
+The tricky part is lists. Changing a single field means the same thing everywhere, but "change this container" or "add this toleration" depends on how the patch treats a list it finds, and Kubernetes has three patch types that each answer differently.
+
+## Three patch types
+
+`kubectl patch` takes the change with `-p` (or `--patch-file`) and the type with `--type`:
+
+```sh
+kubectl patch deployment web -p '{"spec":{"replicas":5}}'
+kubectl patch cronjob nightly --type=merge -p '{"spec":{"suspend":true}}'
+kubectl patch deployment web --type=json -p '[{"op":"replace","path":"/spec/replicas","value":5}]'
+```
+
+| `--type` | Format | Lists | Works on custom resources |
+|---|---|---|---|
+| `strategic` (default) | A partial object, in JSON or YAML | Merged or replaced, depending on the field | No |
+| `merge` | A partial object ([RFC 7386](https://www.rfc-editor.org/rfc/rfc7386)) | Always replaced | Yes |
+| `json` | A list of operations ([RFC 6902](https://www.rfc-editor.org/rfc/rfc6902)) | Edited by index | Yes |
+
+For plain fields all three do the same thing. The figure applies the same four changes with each type to a Deployment that has two containers, a probe and a toleration, so you can see where they part ways.
+
+<Figure title="One change, three patch types" caption="Pick a change, then switch --type. The diff shows the live object after the patch: green lines were added, red ones removed. Watch what happens to the proxy container and the existing toleration.">
+  <PatchPlayground />
+</Figure>
+
+## Strategic merge patch
+
+A **strategic merge patch** is Kubernetes' own format. It looks like a piece of the object, and for most fields it merges like you'd expect. What makes it strategic is that each list field in the API declares how to patch it. `containers` is declared as *merge, keyed by `name`*: send one container and the server finds the container with that name and merges into it. That's why the default type is the safe choice for changing one container's image:
+
+```sh
+kubectl patch deployment web -p '{"spec":{"template":{"spec":{"containers":[{"name":"web","image":"acme/web:2.5"}]}}}}'
+```
+
+Lists without a declared strategy are replaced, and `tolerations` is one of them: patching in one toleration removes all the others. The API reference shows the strategy for each field ("Patch strategy: merge on key `name`"), so check there before you patch a list.
+
+A strategic patch can also delete. `null` removes a field, and the `$patch: delete` directive removes one entry from a merged list by its key. Patches can be YAML, which is easier to write for anything nested:
+
+```sh
+kubectl patch deployment web --patch-file=/dev/stdin <<'EOF'
+spec:
+  template:
+    spec:
+      containers:
+      - name: web
+        livenessProbe: null
+      - name: log-tailer
+        $patch: delete
+EOF
+```
+
+Strategic merge patch depends on schema information that only built-in types carry. For a <Term to="kubernetes/custom-resources">custom resource</Term>, use `merge` or `json`.
+
+## JSON merge patch
+
+A **JSON merge patch** follows one simple rule: objects merge, everything else is replaced, and `null` deletes. It doesn't know about merge keys, so a list in the patch becomes the whole list. It's the right tool for flags and single values, and the usual choice for custom resources:
+
+```sh
+kubectl patch cronjob nightly --type=merge -p '{"spec":{"suspend":true}}'
+kubectl patch widget demo --type=merge -p '{"spec":{"size":3}}'
+```
+
+Never use it to change one entry of a list. You'll replace the list with just the entry you sent.
+
+## JSON patch
+
+A **JSON patch** is a list of operations on paths: `add`, `remove`, `replace`, `move`, `copy` and `test`. Paths point into the object, with list items by index:
+
+```sh
+# Append to a list without touching what's there: - means "the end"
+kubectl patch deployment web --type=json -p '[
+  {"op":"add","path":"/spec/template/spec/tolerations/-","value":{"key":"spot","operator":"Exists","effect":"NoSchedule"}}
+]'
+
+# Remove exactly one field
+kubectl patch deployment web --type=json -p '[{"op":"remove","path":"/spec/template/spec/containers/0/livenessProbe"}]'
+```
+
+That precision is also its weakness. `/containers/0` is whichever container is first today. Add a `test` operation to make the patch fail rather than change the wrong thing, since the whole patch is applied or none of it is:
+
+```sh
+kubectl patch deployment web --type=json -p '[
+  {"op":"test","path":"/spec/template/spec/containers/0/name","value":"web"},
+  {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"acme/web:2.5"}
+]'
+```
+
+Keys that contain `/` are written with `~1`, and `~` itself as `~0`. That comes up with annotations and labels, which usually have a prefix:
+
+```sh
+kubectl patch deployment web --type=json -p '[{"op":"add","path":"/metadata/annotations/example.com~1owner","value":"payments"}]'
+```
+
+## Check before you patch
+
+A patch changes the live object immediately, so preview it. `--dry-run=server` runs the patch through validation and admission without saving it, and `-o yaml` prints the result:
+
+```sh
+kubectl patch deployment web --type=merge -p '{"spec":{"replicas":0}}' --dry-run=server -o yaml
+```
+
+`--subresource` patches a subresource instead of the main object, such as `scale` for the replica count or `status`, which controllers normally own:
+
+```sh
+kubectl patch deployment web --subresource=scale --type=merge -p '{"spec":{"replicas":3}}'
+```
+
+## edit, set and the other shortcuts
+
+Most day-to-day patches have a friendlier command. Each one builds the patch for you.
+
+| Command | Does |
+|---|---|
+| `kubectl edit deploy/web` | Opens the live object in `$KUBE_EDITOR` or `$EDITOR`, then patches what you changed |
+| `kubectl set image deploy/web web=acme/web:2.5` | Changes a container's image |
+| `kubectl set env deploy/web LOG_LEVEL=debug` | Adds or changes environment variables |
+| `kubectl set resources deploy/web -c web --limits=memory=512Mi` | Changes requests and limits |
+| `kubectl scale deploy/web --replicas=5` | Changes the replica count |
+| `kubectl label pod web-7d9f-x2k4q tier=canary --overwrite` | Adds or changes a label. `tier-` removes it |
+| `kubectl annotate deploy/web owner=payments` | The same for annotations |
+| `kubectl rollout restart deploy/web` | Patches a `restartedAt` annotation into the pod template, which starts a rollout |
+
+`kubectl edit` is the most flexible, and it handles mistakes: if your edit fails validation, it reopens the file with the error at the top. If someone else changed the object while you were editing, the save fails with a conflict and kubectl keeps your changes in a temporary file so you can retry. Use `KUBE_EDITOR="code --wait"` or similar to edit in a graphical editor.
+
+## Patches and your manifests
+
+A patch changes the cluster, not your files. If the object is managed from <Term to="kubernetes/applying">manifests</Term>, the next `kubectl apply` sets every field in the file back to what the file says, and a <Term to="ecosystem/gitops">GitOps</Term> controller does the same within minutes. That's usually what you want after an emergency fix, as long as you also fix the file.
+
+With <Term to="kubernetes/kubectl">server-side apply</Term> the cluster keeps track of who set each field. A patch makes `kubectl-patch` the owner of the fields it changed, and `kubectl edit` makes `kubectl-edit` the owner. Your next server-side apply that sets one of those fields to a different value stops with a conflict, which tells you someone changed it by hand. Then you decide: update the file, or take the field back with `--force-conflicts`.
+
+## Key takeaways
+
+- A patch names only the fields to change. `kubectl patch`, `edit`, `set`, `label` and `scale` all send one.
+- Strategic merge patch is the default and merges lists like `containers` by key, but replaces lists without a strategy, such as `tolerations`. It doesn't work on custom resources.
+- JSON merge patch always replaces lists and is the usual choice for flags and custom resources.
+- JSON patch edits by path and index. Append with `-`, guard with `test`, and escape `/` in keys as `~1`.
+- Preview with `--dry-run=server -o yaml`, and fix the manifest too, or the next apply undoes your patch.

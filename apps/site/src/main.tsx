@@ -27,6 +27,11 @@ import { SchedulerPlayground } from './components/cluster/SchedulerPlayground'
 import { TolerationMatcher } from './components/cluster/TolerationMatcher'
 import './components/cluster/cluster.css'
 import * as api from './components/api'
+import * as rollouts from './components/rollouts'
+import * as config from './components/config'
+import * as ecosystem from './components/ecosystem'
+import * as security from './components/security'
+import * as ops from './components/ops'
 import * as spinup from './components/spinup'
 
 createRoot(document.getElementById('root')!).render(
@@ -55,6 +60,11 @@ createRoot(document.getElementById('root')!).render(
         TolerationMatcher,
         DrainPlayground,
         ...api,
+        ...rollouts,
+        ...config,
+        ...ecosystem,
+        ...security,
+        ...ops,
         ...spinup,
       }}
       storageKey="coursechart-site:progress"

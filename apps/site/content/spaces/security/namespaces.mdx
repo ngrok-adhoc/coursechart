@@ -5,6 +5,158 @@ kind: landmark
 icon: folders
 group: access
 position: [0, 0]
+sources:
+  - title: Namespaces
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+  - title: Share a Cluster with Namespaces
+    url: https://kubernetes.io/docs/tasks/administer-cluster/namespaces/
+  - title: Multi-tenancy
+    url: https://kubernetes.io/docs/concepts/security/multi-tenancy/
+  - title: Resource Quotas
+    url: https://kubernetes.io/docs/concepts/policy/resource-quotas/
+  - title: Role Based Access Control Good Practices
+    url: https://kubernetes.io/docs/concepts/security/rbac-good-practices/
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
 ---
 
-Coming soon: a lesson on namespaces.
+A **namespace** splits one cluster into named spaces. Team A's `web` and team B's `web` can both exist, each in its own namespace, and each team can be given rights over its own space and nothing else. Most clusters with more than a handful of users are organised this way.
+
+It's easy to read more into the word than is there, though. A namespace is a scope in the API: a prefix on names and a unit that policies attach to. On its own it doesn't stop traffic, doesn't keep pods off each other's nodes and doesn't stop anyone reading anything. This lesson covers what a namespace is, what it separates for free, and which other pieces you need for the rest.
+
+## A scope for names
+
+Every namespaced object's full name includes its namespace. The API paths show it directly:
+
+```text
+/api/v1/namespaces/team-a/pods/web-7f9c-x2k4q
+/api/v1/namespaces/team-b/pods/web-7f9c-x2k4q
+```
+
+Those are two different pods. Names only have to be unique within a namespace, and each object lives in exactly one. Namespaces can't be nested inside each other.
+
+Not everything lives in a namespace. Pods, Services, Deployments, Secrets, ConfigMaps and Roles do. Nodes, PersistentVolumes, StorageClasses, ClusterRoles, CustomResourceDefinitions, and Namespace objects themselves don't: they're **cluster-scoped**, one per cluster. Ask the cluster which is which:
+
+```sh
+kubectl api-resources --namespaced=true    # lives in a namespace
+kubectl api-resources --namespaced=false   # cluster-scoped
+```
+
+A namespace is itself an ordinary <Term to="kubernetes/objects">object</Term>. Creating one is a one-liner, or a short manifest:
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+  labels:
+    team: a
+```
+
+The control plane also adds an immutable label, `kubernetes.io/metadata.name: team-a`, to every namespace, so policies can always select a namespace by its name.
+
+### The four you start with
+
+| Namespace | What it's for |
+|---|---|
+| `default` | Where objects go when you don't name a namespace. Fine for trying things out; the docs suggest not using it in production. |
+| `kube-system` | Objects the Kubernetes system creates, such as CoreDNS and kube-proxy. |
+| `kube-public` | Readable by all clients, even unauthenticated ones. That's a convention, not a rule, and it's mostly left alone. |
+| `kube-node-lease` | One Lease per node. The kubelet renews it as a heartbeat. |
+
+Avoid naming your own namespaces with the `kube-` prefix, which is reserved for the system.
+
+Commands act on one namespace at a time: the one in your <Term to="kubernetes/contexts">context</Term>, or the one you pass with `-n`. `-A` looks across all of them:
+
+```sh
+kubectl get pods -n team-a
+kubectl get pods -A
+kubectl config set-context --current --namespace=team-a
+```
+
+## What a namespace separates
+
+Here's a cluster shared by two teams. Pick something team-a might do to team-b and see whether the namespace boundary holds, and what really holds it when it does.
+
+<Figure title="Where the walls are" caption="Pick an action. A green trace stops at the boundary; an amber one crosses it. Then switch on the NetworkPolicy or the ResourceQuota and pick the action again.">
+  <NamespaceWalls />
+</Figure>
+
+Only one row of the figure holds because of the namespace itself: names. Every other boundary is a separate feature that uses the namespace as its scope, and you have to turn it on.
+
+| Separation | Out of the box | What provides it |
+|---|---|---|
+| Object names | Yes | The namespace itself |
+| Who can read and change objects | No, until you grant access per namespace | <Term to="security/rbac">RBAC</Term> RoleBindings |
+| How much CPU, memory and how many objects | No | ResourceQuota and LimitRange |
+| Pod-to-pod traffic | No: every pod can reach every pod | <Term to="security/network-policies">Network policies</Term>, if the network plugin enforces them |
+| DNS lookups | No: names resolve across namespaces | DNS server configuration |
+| Which nodes pods run on | No: pods from every namespace share nodes | <Term to="kubernetes/node-selection">Node selection</Term> and <Term to="kubernetes/taints-and-tolerations">taints</Term> |
+| The node's kernel | No | <Term to="security/pod-security">Pod security</Term>, sandboxed runtimes, separate nodes |
+| Cluster-scoped objects | Never | Only ClusterRoleBindings reach them |
+
+### The network is flat
+
+This is the one that surprises people most. By default, all pods in a cluster can talk to each other, whatever namespace they're in, and the traffic isn't encrypted. A pod in team-a can open a connection to team-b's database Service by its full name, `db.team-b.svc.cluster.local`.
+
+Short names are a convenience, not a fence. A pod in team-a that looks up `db` gets team-a's `db` first because its DNS search path starts with its own namespace, as <Term to="kubernetes/cluster-dns">Cluster DNS</Term> explains. The full name always works.
+
+### The nodes and kernel are shared
+
+Namespaces exist in the API, not on the machine. The scheduler places pods from every namespace on the same <Term to="kubernetes/nodes">nodes</Term>, and containers on a node share its Linux kernel. If one container escapes, the namespace it came from means nothing to the kernel. The multi-tenancy docs point to seccomp, AppArmor, sandboxed containers, dedicated nodes per tenant, or separate clusters when that matters.
+
+## Policies hang off namespaces
+
+Even though a namespace enforces little itself, it's the unit almost every policy uses. RoleBindings grant access inside one namespace. A ResourceQuota caps one namespace's total use. NetworkPolicies select pods in their namespace and match others by namespace labels. Pod Security admission reads its level from namespace labels.
+
+A quota, for example, puts a ceiling on everything team-a requests together:
+
+```yaml
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: compute
+  namespace: team-a
+spec:
+  hard:
+    pods: "20"
+    requests.cpu: "8"
+    requests.memory: 16Gi
+    limits.cpu: "16"
+    limits.memory: 32Gi
+```
+
+Once a quota tracks CPU or memory, every new pod in the namespace must set the <Term to="apps/resources">requests and limits</Term> it tracks, or get defaults from a LimitRange, otherwise the API server can reject it. Quotas can also cap object counts, which keeps one team from filling etcd.
+
+Because policies select namespaces by their labels, **those labels are security settings**. Anyone who can `patch` a Namespace can relabel it, and the RBAC good-practices guide warns that this can loosen its Pod Security level or open a path through a NetworkPolicy. Keep that right with cluster admins.
+
+## Deleting a namespace
+
+Deleting a namespace deletes everything in it. The namespace switches to `Terminating` while the control plane removes each object, then disappears:
+
+```sh
+kubectl delete namespace team-a
+kubectl get namespace team-a
+# NAME     STATUS        AGE
+# team-a   Terminating   41d
+```
+
+That makes namespaces a handy way to tear down a whole environment at once, and a dangerous thing to delete by mistake. A namespace can sit in `Terminating` for a long time when something inside has a finalizer whose controller never finishes.
+
+## How to divide a cluster
+
+The docs give a few rules of thumb:
+
+- With a few to tens of users, you may not need extra namespaces at all. Start when you need what they provide.
+- Don't use namespaces for small differences such as two versions of the same app. Use <Term to="kubernetes/metadata">labels</Term>.
+- A common practice is one namespace per workload, or per team, so each gets its own identity, access and quotas. The RBAC good-practices guide adds that boundaries *within* a namespace should be considered weak: anyone who can create pods there can use its Secrets and service accounts.
+- Namespace names become part of DNS names, so they must be valid DNS labels. Don't name one after a public top-level domain such as `com`: Services in it would answer short lookups meant for the internet.
+
+When tenants don't trust each other at all, the multi-tenancy docs describe stronger options: a virtual control plane per tenant, or simply a cluster each.
+
+## Key takeaways
+
+- A namespace scopes names and is the unit policies attach to. Nodes, PersistentVolumes, ClusterRoles and CRDs are cluster-scoped and belong to none.
+- By itself it separates names and nothing else. RBAC, quotas, network policies and pod security each add a separate boundary.
+- Pods in different namespaces can reach each other and share nodes and kernels unless you add network policies, node isolation or hardening.
+- Namespace labels drive policy, so treat the right to change them as an admin right.
