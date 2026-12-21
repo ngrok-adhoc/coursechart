@@ -170,7 +170,7 @@ Promotion becomes a Git operation: a pull request copies the new image tag from 
 
 Each tool in this space owns one step. Terraform creates the cloud resources and the cluster. Helm and Kustomize turn config into manifests. Argo CD or Flux applies them from Git and keeps them there. kubectl, k9s and Lens are how you look at the result.
 
-<Figure title="One delivery flow" caption="Pick a scenario and follow it step by step. The solid ring marks where each step lands, and the dashed ring where it starts.">
+<Figure title="One delivery flow" caption="Pick a scenario and follow it step by step. The packet shows what moves at each step, from the dashed ring to the solid one.">
   <ToolchainMap />
 </Figure>
 

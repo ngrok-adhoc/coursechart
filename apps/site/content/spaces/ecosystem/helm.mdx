@@ -76,7 +76,7 @@ version: 0.3.0          # the chart, bumped when templates change
 appVersion: "1.4.0"     # the app it deploys
 ```
 
-Templates are ordinary manifests with Go template expressions in them. Helm renders every file in `templates/` with the merged values, plus built-in objects such as `.Release.Name`, `.Chart.AppVersion` and `.Capabilities.KubeVersion`. Helm adds about fifty functions from the Sprig library, such as `default`, `quote`, `toYaml` and `required`:
+Templates are ordinary manifests with Go template expressions in them. Helm renders every file in `templates/` with the merged values, plus built-in objects such as `.Release.Name`, `.Chart.AppVersion` and `.Capabilities.KubeVersion`. Helm has over 60 template functions, most of them from the Sprig library, such as `default`, `quote`, `toYaml` and `required`:
 
 ```yaml
 apiVersion: apps/v1
@@ -184,7 +184,7 @@ Charts are published in one of two ways. The older is a **chart repository**: an
 ```sh
 helm package ./web                                 # web-0.3.0.tgz
 helm push web-0.3.0.tgz oci://ghcr.io/acme/charts
-helm install web oci://ghcr.io/acme/charts/web@sha256:4c1e…   # Helm 4: pin by digest
+helm install web oci://ghcr.io/acme/charts/web@sha256:4c1e…   # pin the exact chart by digest
 ```
 
 ## Helm 4
@@ -194,7 +194,6 @@ Helm 4.0 shipped in November 2025, the first major version in six years. Charts 
 - **Server-side apply** is the default for new installs. The API server merges the changes and records which tool owns each field, so if an autoscaler owns `replicas` or someone edited a field by hand, Helm reports a conflict instead of silently overwriting it. Upgrades of releases created by Helm 3 keep using the old client-side merge until you pass `--server-side`.
 - `--wait` watches resources with kstatus, the same readiness rules other tools use.
 - Post-renderers, which change rendered manifests before they're applied, are now plugins, and plugins can be WebAssembly modules.
-- `helm install` can pin a chart from an OCI registry by digest.
 
 Helm 3 gets security fixes until February 10, 2027, and nothing after that, so plan the move to Helm 4 now.
 

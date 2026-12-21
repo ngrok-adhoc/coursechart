@@ -238,6 +238,8 @@
   }
   .sp-who-axis {
     margin-bottom: 0;
+    font-size: 9.5px;
+    letter-spacing: 0.05em;
   }
   .sp-who-foot {
     grid-template-columns: 1fr;
@@ -657,6 +659,12 @@
 .sp-lane.is-failed {
   border-color: color-mix(in srgb, var(--sp-bad) 50%, transparent);
 }
+.sp-lane.is-cancelled {
+  border-style: dashed;
+}
+.sp-lane.is-cancelled .sp-bar {
+  opacity: 0.45;
+}
 .sp-lane-head {
   display: flex;
   flex-wrap: wrap;
@@ -697,6 +705,9 @@
 .sp-lane-status.is-failed {
   color: #ff9aa6;
 }
+.sp-lane-status.is-cancelled {
+  color: var(--sp-you);
+}
 .sp-bar {
   display: flex;
   gap: 2px;
@@ -717,20 +728,29 @@
   background: var(--sp-c);
   box-shadow: 0 0 10px var(--sp-c);
 }
-.sp-seg.is-checkout,
-.sp-seg.is-build {
-  --sp-c: #7d88b3;
+.sp-seg.is-checkout {
+  --sp-c: #66708f;
 }
-.sp-seg.is-create,
-.sp-seg.is-delete {
+.sp-seg.is-build {
+  --sp-c: #a6aed0;
+}
+.sp-seg.is-create {
   --sp-c: var(--sp-blue);
 }
-.sp-seg.is-load,
+.sp-seg.is-load {
+  --sp-c: #7fe0ee;
+}
 .sp-seg.is-deploy {
   --sp-c: var(--sp-shared);
 }
 .sp-seg.is-test {
   --sp-c: var(--sp-done);
+}
+.sp-seg.is-logs {
+  --sp-c: var(--sp-you);
+}
+.sp-seg.is-delete {
+  --sp-c: #5674b8;
 }
 .sp-seg.is-red {
   --sp-c: var(--sp-bad);
@@ -1015,6 +1035,64 @@
   border-color: rgba(255, 180, 90, 0.45);
   background: rgba(40, 28, 12, 0.9);
   color: #ffd29a;
+}
+.sp-k3s-topo {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--cc-border);
+  background: var(--sp-panel);
+}
+.sp-k3s-topo-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.sp-k3s-api {
+  font: 11px var(--cc-mono);
+  color: var(--sp-done);
+}
+.sp-k3s-api.is-down {
+  color: #ff9aa6;
+}
+.sp-k3s-machines {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+}
+.sp-k3s-machine {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--cc-border);
+  background: rgba(0, 0, 0, 0.25);
+  font: 11px var(--cc-mono);
+  color: var(--cc-muted);
+  transition:
+    border-color 0.3s,
+    opacity 0.3s;
+}
+.sp-k3s-machine strong {
+  font-weight: 600;
+  color: var(--cc-text);
+}
+.sp-k3s-machine.is-server {
+  border-color: color-mix(in srgb, var(--sp-you) 45%, transparent);
+}
+.sp-k3s-machine.is-db {
+  border-color: color-mix(in srgb, var(--sp-shared) 50%, transparent);
+}
+.sp-k3s-machine.is-off {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--sp-bad) 60%, transparent);
+  background: repeating-linear-gradient(135deg, rgba(255, 107, 125, 0.06) 0 6px, transparent 6px 12px);
+  opacity: 0.75;
+}
+.sp-k3s-topo .dg-actions {
+  justify-content: flex-start;
 }
 .sp-k3s-part.is-missing {
   border-style: dashed;

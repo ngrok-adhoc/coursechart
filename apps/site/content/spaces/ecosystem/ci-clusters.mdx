@@ -35,7 +35,7 @@ So give your tests one. A <Term to="ecosystem/local-clusters">local cluster</Ter
 
 Every cluster-backed CI job follows the same steps: build your image, create a cluster, load the image into it, deploy, wait until it's ready, test, and clean up. When a test fails, save the cluster's logs before the cluster disappears, because they're the only record of what went wrong.
 
-<Figure title="A version matrix of throwaway clusters" caption="Run the workflow with and without the failing test. Each job has its own runner and its own cluster, so a failure in one can't leak into another. Timings are illustrative.">
+<Figure title="A version matrix of throwaway clusters" caption="Run the workflow with v1.35 broken, then turn on fail-fast, GitHub's default, and run it again. Each job has its own runner and its own cluster, so a failure in one can't leak into another. Timings are illustrative.">
   <CiPipeline />
 </Figure>
 

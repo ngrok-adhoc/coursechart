@@ -91,6 +91,8 @@ function syncTo(s: State, why: string): State {
   const d = s.commits.find((c) => c.sha === s.seen)!.desired
   const st = compare(s)
   const busy = (Object.keys(st) as Res[]).filter((r) => st[r] === 'outofsync' || st[r] === 'missing' || (st[r] === 'prune' && s.prune))
+  const applied = busy.filter((r) => st[r] !== 'prune')
+  const pruned = busy.filter((r) => st[r] === 'prune')
   const kept = st.worker === 'prune' && !s.prune
   return {
     ...s,
@@ -101,7 +103,7 @@ function syncTo(s: State, why: string): State {
     log: say(
       s,
       'agent',
-      `${why}: synced to ${s.seen}${busy.length ? `, applied ${busy.join(', ')}` : ''}${kept ? '. worker is gone from Git but prune is off, so it stays.' : '.'}`,
+      `${why}: synced to ${s.seen}${applied.length ? `, applied ${applied.join(', ')}` : ''}${pruned.length ? `, pruned ${pruned.join(', ')}` : ''}${kept ? '. worker is gone from Git but prune is off, so it stays.' : '.'}`,
     ),
   }
 }

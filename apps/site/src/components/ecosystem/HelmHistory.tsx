@@ -168,7 +168,7 @@ export function HelmHistory() {
           Upgrade <small>new app version</small>
         </button>
         <button type="button" onClick={scale} disabled={!deployed || s.busy}>
-          Upgrade <small>--set replicaCount=+1</small>
+          Upgrade <small>--set replicaCount={deployed ? deployed.replicas + 1 : 3}</small>
         </button>
         <button type="button" className="is-bad" onClick={badUpgrade} disabled={!deployed || s.busy}>
           Upgrade <small>with a typo'd tag</small>
@@ -180,6 +180,10 @@ export function HelmHistory() {
           Uninstall
         </button>
       </div>
+      <p className="dg-note">
+        Every install and upgrade here runs with <code>--wait</code>. Without it, Helm records the typo'd upgrade as deployed the moment the API server
+        accepts the manifest, and the broken pods are yours to notice.
+      </p>
     </div>
   )
 }

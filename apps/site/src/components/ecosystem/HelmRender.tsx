@@ -59,6 +59,7 @@ function template(v: Values, release: string): Line[] {
     { segs: ['              memory: ', { expr: '{{ .Values.resources.memory }}', value: v.memory[0], src: v.memory[1] }] },
     { segs: [{ expr: '{{- if .Values.ingress.enabled }}', value: '', src: v.ingress[1] }], control: true },
     { segs: ['---'], block: 'ingress' },
+    { segs: ['apiVersion: networking.k8s.io/v1'], block: 'ingress' },
     { segs: ['kind: Ingress'], block: 'ingress' },
     { segs: ['metadata:'], block: 'ingress' },
     { segs: ['  name: ', { expr: '{{ .Release.Name }}', value: release, src: 'release' }], block: 'ingress' },

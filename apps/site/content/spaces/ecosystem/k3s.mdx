@@ -36,7 +36,7 @@ The name is a joke on "k8s": a five-letter word, half the size. The docs are fir
 
 A cluster built with <Term to="ecosystem/bare-metal">kubeadm</Term> is a collection of separate pieces: the kubelet and container runtime run as system services, the control plane runs as static pods, and several jobs, like networking and ingress, are left for you to fill. k3s runs "all Kubernetes control plane components" in "a single binary and process", and ships working defaults for the gaps.
 
-<Figure title="A kubeadm node and a k3s node" caption="Switch between the three to see the same parts move. Dashed parts on the kubeadm node are jobs nothing does until you install something. On the k3s server, change the datastore to see what each option means.">
+<Figure title="A kubeadm node and a k3s node" caption="Switch between the three to see the same parts move. Dashed parts on the kubeadm node are jobs nothing does until you install something. On the k3s server, change the datastore and power off a server to see what each option survives.">
   <K3sBinary />
 </Figure>
 
