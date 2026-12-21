@@ -11,11 +11,21 @@ import { PortChain } from './components/PortChain'
 import { ServiceTraffic } from './components/ServiceTraffic'
 import { ServicePorts } from './components/ServicePorts'
 import { ServiceTypes } from './components/ServiceTypes'
+import { KubeconfigAnatomy } from './components/tooling/KubeconfigAnatomy'
+import { KubeconfigExplorer } from './components/tooling/KubeconfigExplorer'
+import { KubeconfigMerge } from './components/tooling/KubeconfigMerge'
+import { KubectlRoundTrip } from './components/tooling/KubectlRoundTrip'
+import { OutputFormats } from './components/tooling/OutputFormats'
 import './components/diagrams.css'
 import './components/services.css'
+import './components/tooling/tooling.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Coursechart course={course} components={{ DnsLookup, DnsNames, PodAnatomy, PodLifecycle, PortChain, ServicePorts, ServiceTraffic, ServiceTypes }} storageKey="coursechart-site:progress" />
+    <Coursechart
+      course={course}
+      components={{ DnsLookup, DnsNames, PodAnatomy, PodLifecycle, PortChain, ServicePorts, ServiceTraffic, ServiceTypes, KubectlRoundTrip, OutputFormats, KubeconfigAnatomy, KubeconfigExplorer, KubeconfigMerge }}
+      storageKey="coursechart-site:progress"
+    />
   </StrictMode>,
 )

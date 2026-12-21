@@ -6,6 +6,109 @@ icon: arrow-right-left
 group: tooling
 builds_on: [kubeconfig]
 position: [-720, 0]
+sources:
+  - title: Organizing Cluster Access Using kubeconfig Files
+    url: https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/
+  - title: Configure Access to Multiple Clusters
+    url: https://kubernetes.io/docs/tasks/access-application-cluster/configure-access-multiple-clusters/
+  - title: kubectl config
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_config/
+  - title: kubectl config view
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_config/kubectl_config_view/
+  - title: Command line tool (kubectl)
+    url: https://kubernetes.io/docs/reference/kubectl/
+  - title: kubectl Quick Reference
+    url: https://kubernetes.io/docs/reference/kubectl/quick-reference/
 ---
 
-Coming soon: a lesson on contexts.
+Most people who use Kubernetes for long end up with more than one cluster: one on their laptop, a staging cluster, production, maybe one per team or region. A **context** is how <Term to="kubernetes/kubectl">kubectl</Term> keeps them apart. It's a named entry in your <Term to="kubernetes/kubeconfig">kubeconfig</Term> that pairs a cluster with a user and a namespace. Switching contexts switches all three at once.
+
+The official docs put it as a sentence. The context `dev-frontend` says: use the credentials of the `developer` user to access the `frontend` namespace of the `development` cluster.
+
+## Switching contexts
+
+Three commands cover everyday use. `get-contexts` lists every context and marks the current one with `*`, `current-context` prints just its name, and `use-context` switches:
+
+```sh
+kubectl config get-contexts
+kubectl config current-context
+kubectl config use-context staging
+# Switched to context "staging".
+```
+
+`use-context` rewrites the `current-context` line in your kubeconfig. That makes the switch stick: it applies to every later command, in every terminal that reads the same file.
+
+To change the namespace of the context you're in, edit the context itself. This also writes to the file:
+
+```sh
+kubectl config set-context --current --namespace=payments
+# Context "prod" modified.
+```
+
+When you only need another cluster or namespace for one command, use flags instead. `--context` picks a context and `-n` a namespace for that command alone, and the file stays the same.
+
+```sh
+kubectl get pods --context staging
+kubectl get pods -n kube-system
+```
+
+<Figure title="Which cluster, which user, which namespace" caption="Click a context to make it current, or change its saved namespace. The --context and -n flags apply to one command only. The last panel shows what kubectl ends up using, and where each value came from.">
+  <KubeconfigExplorer />
+</Figure>
+
+## How kubectl decides
+
+The rules behind the figure are short, and the docs list them in order. For each command, kubectl decides:
+
+1. **The context.** The `--context` flag if you gave one, otherwise `current-context`.
+2. **The cluster and the user.** The `--cluster` and `--user` flags if given, otherwise whatever the context names.
+3. **The connection details.** Flags such as `--server` and `--token` win over what the cluster and user entries say. If there's no server address at all, the command fails.
+4. **The namespace.** The `-n` flag, otherwise the context's namespace, otherwise `default`.
+
+Flags always win over the file, and the file always wins over defaults. A context with no namespace isn't an error: kubectl uses `default`, which is often how a command ends up looking in the wrong place.
+
+## Many files, one view
+
+Clusters tend to arrive with their own kubeconfig files. You could paste them all into `~/.kube/config`, but you don't have to: list them in `KUBECONFIG` and kubectl merges them each time it runs.
+
+```sh
+export KUBECONFIG=~/.kube/config:~/work/prod.yaml:~/work/staging.yaml
+kubectl config get-contexts             # contexts from all three files
+```
+
+The merge is simple, and it has one sharp edge. Entries are matched by name, and **the first file to set a name wins**. A later entry with the same name is dropped whole: kubectl never combines two entries. `current-context` comes from the first file that sets one.
+
+That's fine until two files use the same name for different things, which is common: files from different sources often call the user `admin`, or just your own name. If two files both define a user called `alice`, every context that says `user: alice` gets the first file's `alice`, including the context from the second file, which then sends the wrong credentials to its cluster.
+
+<Figure title="Merging kubeconfig files" caption="Reorder the files in KUBECONFIG and watch which entries win. Both work files define a user called alice. Rename them to make the conflict go away.">
+  <KubeconfigMerge />
+</Figure>
+
+Writes follow rules too. When you change a value with `kubectl config`, it's changed in the file that defines it. A new entry goes into the first file in the list. So `use-context` rewrites the `current-context` in whichever file set it, which may not be the file you expected.
+
+The `--kubeconfig` flag skips all of this. kubectl reads that one file, merges nothing and writes only there.
+
+When you want one self-contained file, let kubectl do the merge and save the result. `--flatten` embeds any certificate files the configs point at, so the output works on its own:
+
+```sh
+KUBECONFIG=~/.kube/config:~/work/prod.yaml kubectl config view --flatten > merged.yaml
+```
+
+Check `merged.yaml` before you replace your main config with it.
+
+## Habits that prevent accidents
+
+Running a command against production when you meant staging is the classic kubectl mistake, and contexts are where you prevent it.
+
+- **Give everything distinct names.** Rename contexts and users that arrive as `admin` or `default` so that no two files share a name: `kubectl config rename-context admin prod-eu`.
+- **Make the current context visible.** Show `kubectl config current-context` in your shell prompt, or check it before any change that matters.
+- **Use flags for one-off commands** in other clusters, and `use-context` only when you're switching for a while.
+- **Keep production in its own terminal.** `KUBECONFIG` is per shell, so `export KUBECONFIG=~/work/prod.yaml` in one terminal keeps that terminal, and only that one, on production.
+- **Clean up** contexts for clusters that no longer exist: `kubectl config delete-context old-cluster`.
+
+## Key takeaways
+
+- A context is a named cluster, user and namespace. `use-context` switches all three and saves the choice to your kubeconfig.
+- `--context` and `-n` override the context for one command, without touching the file.
+- The namespace comes from `-n`, then the context, then `default`.
+- `KUBECONFIG` merges several files. The first file to define a name wins and later entries with that name are dropped whole, so give users, clusters and contexts unique names.
