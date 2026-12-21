@@ -3,6 +3,14 @@ tagline: Orchestrating containers across a fleet of machines
 accent: "#6aa8ff"
 order: 1
 groups:
+  tooling:
+    title: Tooling
+    icon: terminal
+    color: "#6fd3b8"
+  cluster:
+    title: Cluster
+    icon: server
+    color: "#f2b86b"
   workloads:
     title: Workloads
     icon: activity
@@ -11,3 +19,11 @@ groups:
     icon: box
     parent: workloads
     color: "#8fb8ff"
+  services:
+    title: Services
+    icon: network
+    color: "#c39bff"
+  api:
+    title: The API
+    icon: braces
+    color: "#ff9bb0"
