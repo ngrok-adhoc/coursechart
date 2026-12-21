@@ -26,23 +26,18 @@ It's easy to read more into the word than is there, though. A namespace is a sco
 
 ## A scope for names
 
-Every namespaced object's full name includes its namespace. The API paths show it directly:
+<Term to="kubernetes/metadata">Object metadata</Term> introduced namespaces: the four every cluster starts with, which kinds are cluster-scoped, and `-n` and `-A` on the command line. Here's what matters for using them as a boundary.
+
+A namespace is part of every namespaced object's address. The API paths show it directly:
 
 ```text
 /api/v1/namespaces/team-a/pods/web-7f9c-x2k4q
 /api/v1/namespaces/team-b/pods/web-7f9c-x2k4q
 ```
 
-Those are two different pods. Names only have to be unique within a namespace, and each object lives in exactly one. Namespaces can't be nested inside each other.
+Those are two different pods. Names only have to be unique within a namespace, each object lives in exactly one, and namespaces can't be nested. Anything **cluster-scoped**, such as Nodes, PersistentVolumes, ClusterRoles, CustomResourceDefinitions and the Namespace objects themselves, sits outside every namespace, so nothing scoped to a namespace can reach it.
 
-Not everything lives in a namespace. Pods, Services, Deployments, Secrets, ConfigMaps and Roles do. Nodes, PersistentVolumes, StorageClasses, ClusterRoles, CustomResourceDefinitions, and Namespace objects themselves don't: they're **cluster-scoped**, one per cluster. Ask the cluster which is which:
-
-```sh
-kubectl api-resources --namespaced=true    # lives in a namespace
-kubectl api-resources --namespaced=false   # cluster-scoped
-```
-
-A namespace is itself an ordinary <Term to="kubernetes/objects">object</Term>. Creating one is a one-liner, or a short manifest:
+A namespace is itself an ordinary <Term to="kubernetes/objects">object</Term>:
 
 ```yaml
 apiVersion: v1
@@ -53,26 +48,7 @@ metadata:
     team: a
 ```
 
-The control plane also adds an immutable label, `kubernetes.io/metadata.name: team-a`, to every namespace, so policies can always select a namespace by its name.
-
-### The four you start with
-
-| Namespace | What it's for |
-|---|---|
-| `default` | Where objects go when you don't name a namespace. Fine for trying things out; the docs suggest not using it in production. |
-| `kube-system` | Objects the Kubernetes system creates, such as CoreDNS and kube-proxy. |
-| `kube-public` | Readable by all clients, even unauthenticated ones. That's a convention, not a rule, and it's mostly left alone. |
-| `kube-node-lease` | One Lease per node. The kubelet renews it as a heartbeat. |
-
-Avoid naming your own namespaces with the `kube-` prefix, which is reserved for the system.
-
-Commands act on one namespace at a time: the one in your <Term to="kubernetes/contexts">context</Term>, or the one you pass with `-n`. `-A` looks across all of them:
-
-```sh
-kubectl get pods -n team-a
-kubectl get pods -A
-kubectl config set-context --current --namespace=team-a
-```
+The control plane also adds an immutable label, `kubernetes.io/metadata.name: team-a`, to every namespace. Policies can't name a namespace directly, only select it by label, so this label is how they always find one by name.
 
 ## What a namespace separates
 
@@ -150,6 +126,7 @@ The docs give a few rules of thumb:
 - With a few to tens of users, you may not need extra namespaces at all. Start when you need what they provide.
 - Don't use namespaces for small differences such as two versions of the same app. Use <Term to="kubernetes/metadata">labels</Term>.
 - A common practice is one namespace per workload, or per team, so each gets its own identity, access and quotas. The RBAC good-practices guide adds that boundaries *within* a namespace should be considered weak: anyone who can create pods there can use its Secrets and service accounts.
+- For production, create your own namespaces rather than using `default`, and leave the `kube-` prefix to the system.
 - Namespace names become part of DNS names, so they must be valid DNS labels. Don't name one after a public top-level domain such as `com`: Services in it would answer short lookups meant for the internet.
 
 When tenants don't trust each other at all, the multi-tenancy docs describe stronger options: a virtual control plane per tenant, or simply a cluster each.

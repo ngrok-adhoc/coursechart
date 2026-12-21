@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 /** The reconcile function, one entry per line. Keys name the lines that steps point at. */
 const CODE: { key?: string; text: string; indent: number }[] = [
@@ -183,6 +183,15 @@ export function ReconcileStepper() {
     return () => window.clearTimeout(t)
   }, [playing, i, done])
 
+  // On phones the code pane scrolls inside a fixed height, so keep the active line in view next to the cluster state.
+  const code = useRef<HTMLPreElement>(null)
+  useEffect(() => {
+    const pane = code.current
+    const line = pane?.querySelector<HTMLElement>('.ct-code-line.is-on')
+    if (!pane || pane.scrollHeight <= pane.clientHeight) return
+    pane.scrollTo({ top: line ? line.offsetTop - pane.clientHeight / 2 : 0, behavior: 'smooth' })
+  }, [sid, i])
+
   const pick = (id: string) => {
     setSid(id)
     setI(-1)
@@ -200,7 +209,7 @@ export function ReconcileStepper() {
       </div>
 
       <div className="ct-rs-grid">
-        <pre className="ct-code" aria-label="Reconcile function">
+        <pre ref={code} className="ct-code" aria-label="Reconcile function">
           {CODE.map((l, n) => {
             const on = step && l.key === step.line
             return (

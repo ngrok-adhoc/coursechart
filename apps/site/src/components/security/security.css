@@ -552,6 +552,7 @@ pre.sx-code {
 .ps-line,
 .aa-line {
   display: block;
+  box-sizing: border-box;
   width: 100%;
   padding: 0 12px;
   border: 0;
@@ -851,7 +852,133 @@ pre.sx-code {
   color: #ff9aa6;
 }
 
+/* NetworkPolicy peers: one entry or two */
+.ps2-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.ps2-left {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.ps2-yaml {
+  font-size: 11.5px;
+}
+.ps2-comment {
+  color: var(--cc-code-token-comment);
+}
+.ps2-line {
+  display: block;
+  padding-left: 4ch;
+  text-indent: -4ch;
+  border-radius: 3px;
+}
+.ps2-line.is-hl {
+  color: var(--cc-code-token-string);
+}
+.ps2-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.ps2-wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.ps2-wire {
+  fill: none;
+  stroke: var(--cc-border);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 5;
+}
+.ps2-wire.is-ok {
+  stroke: var(--sx-good);
+  stroke-width: 2;
+  stroke-dasharray: none;
+  filter: drop-shadow(0 0 4px var(--sx-good));
+}
+.ps2-ns {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px dashed var(--cc-border);
+}
+.ps2-ns.is-shop {
+  border-color: color-mix(in srgb, var(--cc-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--cc-accent) 4%, transparent);
+}
+.ps2-pod {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--cc-border);
+  background: rgba(8, 11, 26, 0.96);
+  transition:
+    border-color 0.35s,
+    box-shadow 0.35s,
+    opacity 0.35s;
+}
+.ps2-pod b {
+  font: 600 12px var(--cc-mono);
+  color: var(--cc-text);
+}
+.ps2-pod small {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--cc-muted);
+}
+.ps2-pod.is-ok {
+  border-color: color-mix(in srgb, var(--sx-good) 60%, transparent);
+  box-shadow: 0 0 20px -8px var(--sx-good);
+}
+.ps2-pod.is-no {
+  opacity: 0.6;
+}
+.ps2-target {
+  margin-top: auto;
+  border-color: color-mix(in srgb, var(--cc-accent) 70%, transparent);
+  box-shadow: 0 0 22px -8px var(--cc-accent);
+}
+.ps2-tags {
+  display: flex;
+  gap: 4px;
+}
+.ps2-tags i {
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--cc-border);
+  font: normal 9.5px/1.6 var(--cc-mono);
+  letter-spacing: 0.04em;
+}
+.ps2-tags i.is-yes {
+  color: var(--sx-good);
+  border-color: color-mix(in srgb, var(--sx-good) 45%, transparent);
+}
+.ps2-tags i.is-no {
+  color: #ff9aa6;
+  border-color: color-mix(in srgb, var(--sx-bad) 40%, transparent);
+}
+
 @media (max-width: 640px) {
+  .ps2-wires {
+    display: none;
+  }
+  .ps2-top,
+  .ps2-stage,
   .rb-bindings,
   .ps-main,
   .sf-bottom,
@@ -867,6 +994,19 @@ pre.sx-code {
   }
 }
 @media (max-width: 480px) {
+  .sx .dg-field:has(> .dg-segment) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .sx .dg-segment {
+    display: flex;
+    border-radius: 14px;
+  }
+  .sx .dg-segment button {
+    flex: 1 1 auto;
+    padding-inline: 6px;
+  }
   .rs-places {
     grid-template-columns: minmax(0, 1fr);
   }

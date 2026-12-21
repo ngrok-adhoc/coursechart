@@ -189,7 +189,7 @@ export function PolicyLab() {
 
   const a = anchors[current.conn.from]
   const b = anchors[current.conn.to]
-  const bend = current.conn.id === 'fe-db' ? -130 : 0
+  const bend = current.conn.id === 'fe-db' && a && b ? -Math.max(90, Math.min(130, Math.abs(b.x - a.x) * 0.3)) : 0
   const pts = a && b ? curve(a, b, bend) : []
   const stopAt = !current.egress.ok ? 3 : !current.ingress.ok ? pts.length - 3 : pts.length - 1
   const trail = pts.slice(0, stopAt + 1)
@@ -223,14 +223,10 @@ export function PolicyLab() {
       <div className="np-policies" role="group" aria-label="NetworkPolicies in namespace shop">
         <span className="tr-kicker">NetworkPolicies in namespace shop</span>
         {POLICIES.map((p) => (
-          <label key={p.id} className={`np-policy${enabled.has(p.id) ? ' is-on' : ''}${focus === p.id ? ' is-focus' : ''}`}>
+          <label key={p.id} className={`np-policy${enabled.has(p.id) ? ' is-on' : ''}${focus === p.id ? ' is-focus' : ''}`} title={`${p.types.join(', ')}: ${p.summary}`}>
             <input type="checkbox" checked={enabled.has(p.id)} onChange={() => toggle(p.id)} onFocus={() => setFocus(p.id)} />
-            <span>
-              <code>{p.id}</code>
-              <small>
-                {p.types.join(', ')} · {p.summary}
-              </small>
-            </span>
+            <i className={`np-dir is-${p.types[0].toLowerCase()}`}>{p.types[0] === 'Ingress' ? 'in' : 'out'}</i>
+            <code>{p.id}</code>
           </label>
         ))}
       </div>
@@ -281,6 +277,7 @@ export function PolicyLab() {
       </div>
 
       <div className="np-tests" role="radiogroup" aria-label="Connections to test">
+        <span className="tr-kicker">Test a connection</span>
         {results.map((r) => (
           <button
             key={r.conn.id}
@@ -299,9 +296,6 @@ export function PolicyLab() {
             <code>
               {r.conn.from} → {r.conn.to}
             </code>
-            <small>
-              {r.conn.port} · {r.conn.why}
-            </small>
           </button>
         ))}
       </div>
@@ -309,8 +303,9 @@ export function PolicyLab() {
       <div className="np-out">
         <div className="tr-panel np-why" aria-live="polite">
           <div className="tr-kicker">
-            {current.conn.from} → {current.conn.to} : {current.ok ? 'allowed' : 'blocked'}
+            {current.conn.from} → {current.conn.to} · {current.conn.port} · {current.ok ? 'allowed' : 'blocked'}
           </div>
+          <p className="np-purpose">{current.conn.why}</p>
           <p className={current.egress.ok ? 'tr-good' : 'tr-bad'}>
             <b>Egress</b> {current.egress.text}
           </p>
@@ -326,6 +321,10 @@ export function PolicyLab() {
           {'\n'}
           {'  '}
           <span className="k">namespace</span>: shop{'\n'}
+          <span className="c">
+            # {policy.types.join(', ')}: {policy.summary}
+          </span>
+          {'\n'}
           {policy.yaml}
         </pre>
       </div>
