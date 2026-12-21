@@ -1,11 +1,139 @@
 ---
 title: Health probes
-summary: Liveness, readiness and startup probes, and what each one does when it fails.
+summary: Liveness, readiness and startup probes, and what the kubelet does when each one fails.
 kind: topic
 icon: stethoscope
 group: resources
 builds_on: [resources]
 position: [0, 560]
+sources:
+  - title: Liveness, Readiness, and Startup Probes
+    url: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+  - title: Configure Liveness, Readiness and Startup Probes
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+  - title: Pod Lifecycle
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
 ---
 
-Coming soon: a lesson on health probes.
+A running container isn't the same as a working app. The process can be up while it's still loading data, deadlocked, or unable to reach its database. Kubernetes can't tell those apart on its own, so you tell it how to check. A **probe** is a check the kubelet runs against a container on a schedule, and each of the three kinds answers a different question and does something different when the answer is no.
+
+| Probe | Asks | When it fails |
+|---|---|---|
+| `startupProbe` | Has the app finished starting? | The container is killed and restarted. Until it passes, the other two probes don't run |
+| `livenessProbe` | Is the app still working, or is it stuck? | The container is killed and restarted |
+| `readinessProbe` | Can the app take traffic right now? | The pod is marked not ready and taken out of its Services. Nothing restarts |
+
+A container with no probe of a kind counts as passing it. Without a readiness probe, a pod is ready as soon as its containers start, whether or not the app can answer yet.
+
+## Four ways to check
+
+Each probe uses exactly one mechanism:
+
+- **`httpGet`** sends an HTTP GET to the pod's IP on a port and path. Any status from 200 to 399 passes.
+- **`tcpSocket`** passes if a TCP connection to the port opens.
+- **`grpc`** calls the standard gRPC health checking service and passes on `SERVING`.
+- **`exec`** runs a command inside the container and passes if it exits 0.
+
+`exec` forks new processes for every check, which adds up on busy nodes with short periods, so prefer the network checks where you can. HTTP and TCP probes can use a named container port, so the probe follows the app if its port number changes, as <Term to="kubernetes/service-ports">service ports</Term> explains.
+
+## Configuring a probe
+
+Here's the example from the docs: a startup probe guarding a slow start, a liveness probe on `/healthz`, and a readiness probe on a separate `/readyz`.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe-example
+spec:
+  containers:
+    - name: app
+      image: registry.k8s.io/e2e-test-images/agnhost:2.66.1
+      args: ["netexec", "--http-port=8080"]
+      ports:
+        - containerPort: 8080
+      startupProbe:
+        httpGet:
+          path: /healthz
+          port: 8080
+        failureThreshold: 30
+        periodSeconds: 10
+      livenessProbe:
+        httpGet:
+          path: /healthz
+          port: 8080
+        initialDelaySeconds: 10
+        periodSeconds: 5
+        timeoutSeconds: 3
+        failureThreshold: 3
+      readinessProbe:
+        httpGet:
+          path: /readyz
+          port: 8080
+        periodSeconds: 5
+```
+
+The timing fields work the same for all three:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `initialDelaySeconds` | 0 | Wait this long after the container starts before probing |
+| `periodSeconds` | 10 | Probe this often |
+| `timeoutSeconds` | 1 | A check that takes longer than this fails |
+| `failureThreshold` | 3 | This many failures in a row and the probe has failed |
+| `successThreshold` | 1 | This many passes in a row after a failure and it passes again. Must be 1 for liveness and startup |
+
+One failed check does nothing. The kubelet acts only after `failureThreshold` failures in a row, so a liveness probe with the defaults lets an app be unresponsive for about 30 seconds before restarting it.
+
+## Watching all three
+
+<Figure title="Three probes on one container" caption="A container's last minute: one dot per check, green for a pass and red for a fail. The app takes 25 seconds to start. Watch the startup probe hold the other two back, then readiness put the pod in its Service. Deadlock the app: readiness drops it from the Service first, then liveness restarts it. Take the database away instead: only readiness notices, and nothing restarts. Then switch the startup probe off and see liveness kill the slow start over and over.">
+  <ProbeTimeline />
+</Figure>
+
+The probes here check every 2 or 3 seconds with short thresholds, so things happen quickly. Real defaults are slower.
+
+## Startup probes protect slow starters
+
+Before startup probes existed, a slow-starting app needed a liveness probe with a long `initialDelaySeconds`, which also made the probe slow to catch a deadlock later. A startup probe separates the two. The kubelet runs only the startup probe until it passes once, then hands over to liveness and readiness. If it never passes within `failureThreshold × periodSeconds`, the container is restarted.
+
+The docs' rule of thumb: if your container usually takes longer than `initialDelaySeconds + failureThreshold × periodSeconds` to start, add a startup probe on the same endpoint as the liveness probe, with a `failureThreshold` high enough to cover the start. With `failureThreshold: 30` and `periodSeconds: 10`, the app gets up to 5 minutes, and the liveness probe can stay quick.
+
+## Readiness controls traffic
+
+When a readiness probe fails, the kubelet sets the pod's `Ready` condition to false, and the pod stops counting as a ready endpoint of every <Term to="kubernetes/services">Service</Term> that selects it. Traffic goes to the other pods. The probe keeps running, and when it passes again the pod is back in rotation. Readiness probes run for the container's whole life, not just at the start.
+
+Readiness also gates rollouts. A <Term to="kubernetes/deployments">Deployment</Term> only counts a new pod as available once it's ready, so a probe that tells the truth about warm-up keeps a rollout from replacing working pods with ones that can't answer yet. It feeds the HPA too: pods that aren't ready are treated cautiously when <Term to="apps/scaling">scaling</Term>.
+
+You can also use readiness for things that aren't failures. An app can report not ready to take itself out of rotation for maintenance, or while it's overloaded, and come back on its own.
+
+## Liveness with care
+
+A liveness probe is a tool for one problem: an app that is stuck and can only be fixed by restarting it, such as a deadlock. If your process already exits when something goes badly wrong, the kubelet restarts it anyway and you may not need a liveness probe at all.
+
+The docs warn that a careless liveness probe can cause **cascading failures**. Under heavy load, slow responses fail the probe, the kubelet restarts the container, the remaining pods take its share of the load, slow down in turn, fail their probes, and restart too. Two habits help:
+
+- Don't check dependencies in liveness. If the database is down, restarting every app pod won't bring it back. Check dependencies in readiness, so pods stop taking traffic they can't serve.
+- Give liveness a higher `failureThreshold` than readiness on the same cheap endpoint, so a struggling pod is taken out of rotation well before it's killed.
+
+## When probes fail
+
+The kubelet records failures as `Unhealthy` events on the pod:
+
+```sh
+kubectl describe pod liveness-exec
+```
+
+```text
+Warning  Unhealthy  10s (x3 over 20s)  kubelet  Liveness probe failed: cat: can't open '/tmp/healthy': No such file or directory
+Normal   Killing    10s                kubelet  Container liveness failed liveness probe, will be restarted
+```
+
+A climbing `RESTARTS` count in `kubectl get pods` with these events means liveness is restarting the container. If it keeps failing, the restarts back off until the pod shows `CrashLoopBackOff`, as described in <Term to="kubernetes/pods">pods</Term>. A pod that's `Running` but `0/1` ready, with `Readiness probe failed` events, is alive but taking no traffic.
+
+## Key takeaways
+
+- Startup probes say when an app has started, and hold off the other probes until then.
+- Liveness probes restart a stuck container. Use them for deadlocks, not for dependencies.
+- Readiness probes take a pod out of its Services without restarting it, and gate rollouts.
+- Each check is `httpGet`, `tcpSocket`, `grpc` or `exec`, and the kubelet acts only after `failureThreshold` failures in a row.

@@ -1,11 +1,194 @@
 ---
 title: Scaling
-summary: Scale by hand, or let the HPA and VPA change replicas and sizes for you.
+summary: Add replicas or give them more room, by hand or with the HPA, the VPA and a node autoscaler.
 kind: topic
 icon: scaling
 group: resources
 builds_on: [resources]
 position: [240, 320]
+sources:
+  - title: Autoscaling Workloads
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/
+  - title: Horizontal Pod Autoscaling
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+  - title: HorizontalPodAutoscaler Walkthrough
+    url: https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
+  - title: Vertical Pod Autoscaling
+    url: https://kubernetes.io/docs/concepts/workloads/autoscaling/vertical-pod-autoscale/
+  - title: Vertical Pod Autoscaler known limitations
+    url: https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/known-limitations.md
+  - title: Resize CPU and Memory Resources assigned to Containers
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/
+  - title: Node Autoscaling
+    url: https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/
+  - title: Cluster Autoscaler FAQ
+    url: https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/FAQ.md
 ---
 
-Coming soon: a lesson on scaling.
+When an app needs more capacity, there are two ways to give it some. **Horizontal scaling** runs more replicas, so the work is shared out. **Vertical scaling** gives each replica more CPU and memory. Both can be done by hand or by a controller that watches metrics, and when the pods outgrow the cluster, a third kind of autoscaler adds nodes.
+
+| | By hand | Automatically |
+|---|---|---|
+| More or fewer replicas | `kubectl scale` | HorizontalPodAutoscaler (HPA), built in |
+| Bigger or smaller replicas | Edit the requests, or resize a running pod | VerticalPodAutoscaler (VPA), an add-on |
+| More or fewer nodes | Your cloud's node group settings | Cluster Autoscaler or Karpenter, add-ons |
+
+All of them lean on the <Term to="apps/resources">requests</Term> you set. The HPA measures utilization as a share of the request, the VPA rewrites requests, and node autoscalers add or remove nodes so that requests fit.
+
+## Scaling by hand
+
+A <Term to="kubernetes/deployments">Deployment</Term>'s `replicas` field is the number of pods you want. Change it and the Deployment adds or removes pods:
+
+```sh
+kubectl scale deployment web --replicas=5
+kubectl get deployment web
+```
+
+Editing `replicas` in your manifest and applying it does the same. `kubectl scale` goes through the Deployment's `scale` subresource, which is also how the HPA changes the count.
+
+Scaling vertically by hand means changing a container's requests and limits. Changing them in a Deployment's pod template rolls out new pods. You can also **resize a running pod in place** through its `resize` subresource, which has been stable since Kubernetes 1.35:
+
+```sh
+kubectl patch pod web-7d9fc-x2k4q --subresource resize --patch \
+  '{"spec":{"containers":[{"name":"web","resources":{"requests":{"cpu":"800m"},"limits":{"cpu":"800m"}}}]}}'
+```
+
+Each container's `resizePolicy` says whether a change needs a restart. The default, `NotRequired`, applies the new values to the running container. `RestartContainer` restarts it, which suits memory changes for runtimes that can't adjust their heap on the fly. If the node has room in its allocatable but not free right now, the resize is accepted but waits, with a `PodResizePending` condition and reason `Deferred`, until it does. Only CPU and memory can be resized, and the pod's QoS class can't change.
+
+## The HorizontalPodAutoscaler
+
+An HPA keeps a metric near a target by changing a workload's replica count. The usual metric is average CPU utilization:
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: web
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: web
+  minReplicas: 2
+  maxReplicas: 12
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+```
+
+`kubectl autoscale deployment web --cpu=60% --min=2 --max=12` creates the same thing. The HPA controller runs in the controller manager. Every 15 seconds it reads each pod's usage from the resource metrics API, which the metrics-server add-on usually provides, and divides it by the pod's **request**. That's why utilization can read 305%: a pod using 610m of CPU against a 200m request is at 305%. If the containers have no CPU request, utilization is undefined and the HPA does nothing for that metric.
+
+Then it does one sum:
+
+```text
+desiredReplicas = ceil( currentReplicas × currentUtilization / targetUtilization )
+```
+
+Four pods averaging 90% against a 60% target become `ceil(4 × 90 / 60) = 6`. The result is clamped between `minReplicas` and `maxReplicas`.
+
+<Figure title="The HPA loop" caption="A Deployment under an HPA targeting 60% CPU. Each pod requests 200m. Drag the traffic or press Rush hour and watch each 15-second sync turn utilization into replicas. New pods warm up before they count. Then press Quiet night: the 5-minute window holds the replicas for a while before they fall. Set the window to 0s to compare. Time runs fast here, five seconds per step.">
+  <HpaLoop />
+</Figure>
+
+A few rules keep the loop from thrashing:
+
+- **Tolerance.** If the ratio is within 10% of 1.0, the HPA does nothing. You can set a per-direction `tolerance` under `behavior`.
+- **Starting pods.** Pods that aren't ready yet, and pods still in their first few minutes of CPU usage, are treated cautiously, so a slow-starting app doesn't trigger a second scale-up before the first one lands. That makes good <Term to="apps/probes">readiness probes</Term> part of autoscaling.
+- **Stabilization window.** Before scaling down, the HPA looks back over its recommendations from the last 5 minutes and uses the highest. Load that dips for a moment doesn't remove pods that would be needed again a minute later. Scaling up has no window by default.
+- **Rate policies.** By default it may add up to 4 pods or double the count, whichever is more, every 15 seconds, and remove any number down to the minimum.
+
+All four are tunable per HPA in `behavior`:
+
+```yaml
+spec:
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Percent
+          value: 10
+          periodSeconds: 60
+    scaleUp:
+      tolerance: 0.05
+```
+
+`kubectl get hpa` shows the metric against its target and the replica count, and `kubectl describe hpa` shows the conditions that explain a decision, such as `ScalingLimited` when it hit `maxReplicas`.
+
+### Other metrics
+
+CPU isn't the only choice. `memory` works the same way. `ContainerResource` targets one container's usage, so a busy sidecar doesn't hide a quiet app container. `Pods` and `Object` metrics come from the custom metrics API, such as requests per second on an Ingress, and `External` metrics describe something outside the cluster, such as the length of a cloud queue. These need a metrics adapter installed. With several metrics, the HPA works out a replica count for each and takes the largest. With an object or external metric, recent versions also let `minReplicas` be 0, so an idle queue consumer scales to nothing.
+
+One trap: once an HPA owns a Deployment's replica count, remove `replicas` from the Deployment's manifest. Otherwise every `kubectl apply` resets the count to the number in the file, and the HPA has to scale it back.
+
+## The VerticalPodAutoscaler
+
+Picking requests by hand is guesswork, and apps change. The **VPA** watches what a workload's containers actually use and recommends requests to match. It isn't part of Kubernetes itself: you install it, along with metrics-server, and it adds the `VerticalPodAutoscaler` custom resource.
+
+```yaml
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: api
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  updatePolicy:
+    updateMode: Recreate
+  resourcePolicy:
+    containerPolicies:
+      - containerName: api
+        minAllowed: { cpu: 100m, memory: 128Mi }
+        maxAllowed: { cpu: "2", memory: 2Gi }
+```
+
+It has three parts. The **recommender** studies current and past usage, including OOM kills, and writes a `target`, `lowerBound` and `upperBound` into the VPA's status. The **updater** compares running pods against the recommendation. The **admission controller** is a webhook that sets the recommended requests on new pods as they're created. `updateMode` decides how far it goes:
+
+| Mode | What happens |
+|---|---|
+| `Off` | Recommendations only, in the status. Nothing changes |
+| `Initial` | New pods get the recommendation. Running pods are left alone |
+| `Recreate` | The updater evicts pods whose requests are far off, and their replacements get the recommendation |
+| `InPlaceOrRecreate` | The updater resizes pods in place, and evicts only when it can't |
+
+`Auto` is an older name for `Recreate`, deprecated since VPA 1.4.0. By default the VPA scales limits along with requests, keeping the ratio you set. Set `controlledValues: RequestsOnly` to leave limits alone.
+
+<Figure title="What the VPA does with a recommendation" caption="Three pods that request 1Gi and typically use around 400Mi. The band is the recommender's lower and upper bound, and the green line its target. Switch modes and let the updater run: Off and Initial leave running pods alone, Recreate replaces them one at a time, and InPlaceOrRecreate resizes them without a restart. Create a new pod in Initial mode to see admission set its request.">
+  <VpaModes />
+</Figure>
+
+Three cautions from the VPA project. Don't let a VPA and an HPA both act on the same resource metric: if the VPA raises the CPU request while the HPA targets CPU utilization, each undoes the other. Using the VPA for memory and the HPA for CPU, or the HPA on custom metrics, is fine. Second, a recommendation can be bigger than any node, which leaves pods `Pending`, so set `maxAllowed`. And the VPA only updates pods that a controller manages.
+
+## Adding nodes
+
+The HPA can ask for twenty more pods, but if the nodes are full, those pods sit `Pending`. A **node autoscaler** closes that gap. The two that SIG Autoscaling sponsors are the **Cluster Autoscaler**, which grows and shrinks pre-configured node groups, and **Karpenter**, which picks machine types to fit the pending pods. Both talk to your cloud provider to create and delete the machines behind nodes.
+
+They work the same way at heart:
+
+- **Provisioning.** When pods can't be scheduled, the autoscaler works out what nodes would let them fit, using their requests and other constraints such as node affinity, and creates them. The Cluster Autoscaler checks every 10 seconds.
+- **Consolidation.** When nodes are underused, it moves their pods elsewhere and removes them. The Cluster Autoscaler considers a node unneeded when its pods' requests come to less than 50% of its allocatable and those pods fit on other nodes. After 10 minutes of being unneeded, the node is drained and deleted.
+
+Like the scheduler, both decide by **requests, not usage**. A node full of pods that request a lot and use little is never removed. Draining respects PodDisruptionBudgets, as described in <Term to="kubernetes/cordon-and-drain">cordon and drain</Term>, so a strict budget can hold a node in place.
+
+<Figure title="A node group under the Cluster Autoscaler" caption="Each pod requests 500m and each node has 2000m allocatable, so four pods fill a node. Scale to 14 and the pods that don't fit go Pending until new nodes boot. Then scale to 3: nodes under half full start their 10-minute countdown and are drained and removed. Ten seconds pass per step.">
+  <NodeAutoscaler />
+</Figure>
+
+## Putting them together
+
+The autoscalers are built to stack. The HPA follows load by adding pods. The node autoscaler follows pending pods by adding nodes, then removes them when the HPA scales back down. The VPA keeps requests honest, which matters for both: requests that are too high make nodes look full when they aren't, and requests that are too low pack pods onto nodes that can't carry them.
+
+There are more specialised scalers too. KEDA scales on events, such as messages waiting in a queue, and can scale on a schedule. The Cluster Proportional Autoscaler sizes system components such as cluster DNS by the number of nodes.
+
+## Key takeaways
+
+- Scale horizontally by changing replicas, vertically by changing requests and limits, by hand or automatically.
+- The HPA computes `ceil(current × currentUtilization / target)` every 15 seconds. Utilization is measured against requests, so pods need them.
+- A 10% tolerance, a 5-minute scale-down window and rate policies stop the HPA from flapping.
+- The VPA is an add-on that recommends requests from real usage, and applies them at creation, by eviction or in place.
+- Node autoscalers add nodes for pending pods and remove underused ones, judging both by requests.
