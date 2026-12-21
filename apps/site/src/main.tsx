@@ -19,12 +19,13 @@ import { OutputFormats } from './components/tooling/OutputFormats'
 import './components/diagrams.css'
 import './components/services.css'
 import './components/tooling/tooling.css'
+import * as workloads from './components/workloads'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Coursechart
       course={course}
-      components={{ DnsLookup, DnsNames, PodAnatomy, PodLifecycle, PortChain, ServicePorts, ServiceTraffic, ServiceTypes, KubectlRoundTrip, OutputFormats, KubeconfigAnatomy, KubeconfigExplorer, KubeconfigMerge }}
+      components={{ DnsLookup, DnsNames, PodAnatomy, PodLifecycle, PortChain, ServicePorts, ServiceTraffic, ServiceTypes, KubectlRoundTrip, OutputFormats, KubeconfigAnatomy, KubeconfigExplorer, KubeconfigMerge, ...workloads }}
       storageKey="coursechart-site:progress"
     />
   </StrictMode>,
