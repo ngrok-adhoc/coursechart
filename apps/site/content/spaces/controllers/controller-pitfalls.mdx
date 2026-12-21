@@ -7,6 +7,64 @@ group: building
 builds_on: [controller-runtime]
 optional: true
 position: [540, 240]
+sources:
+  - title: controller-runtime FAQ
+    url: https://github.com/kubernetes-sigs/controller-runtime/blob/main/FAQ.md
+  - title: controller-runtime package overview, clients and caches
+    url: https://pkg.go.dev/sigs.k8s.io/controller-runtime#hdr-Clients_and_Caches
+  - title: controller-runtime predicate package
+    url: https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/predicate
+  - title: controller-runtime reconcile package
+    url: https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/reconcile
+  - title: sample-controller, controller.go
+    url: https://github.com/kubernetes/sample-controller/blob/master/controller.go
+  - title: Server-Side Apply, conflicts
+    url: https://kubernetes.io/docs/reference/using-api/server-side-apply/#conflicts
+  - title: Garbage Collection
+    url: https://kubernetes.io/docs/concepts/architecture/garbage-collection/
+  - title: Kubebuilder book, good practices
+    url: https://book.kubebuilder.io/reference/good-practices
 ---
 
-Coming soon: a lesson on controller pitfalls.
+Most controller bugs come from forgetting one of three facts: the cache lags behind the API server, every write is an event, and only the queue should wait or retry. The figure plays seven common mistakes next to their fixes.
+
+<Figure title="Seven ways to break a controller" caption="Pick a pitfall and watch the buggy version play out, then switch to the fix. The counter shows what goes wrong.">
+  <PitfallLab />
+</Figure>
+
+## The checklist
+
+**Expect a stale cache.** The cached client doesn't promise to show your own writes right away. Use deterministic names for the objects you create, such as the parent's name, so a second create fails with `AlreadyExists` instead of making a duplicate. The controller-runtime FAQ points at the built-in controllers for this: the StatefulSet controller numbers its pods, and the Deployment controller names ReplicaSets after a hash of the pod template.
+
+**Write only when something changed.** A status write wakes the controller again. A status that holds a timestamp of the last check, or a list in a random order, changes on every pass and loops forever. Compare before writing, and add `GenerationChangedPredicate` to `For` as a second guard.
+
+**Return errors.** Logging an error and returning `nil` tells the queue the key succeeded. Nothing retries it until the next event or the next resync, 10 hours by default.
+
+**Treat cached objects as read-only.** Objects from a client-go lister are shared by every controller using that informer. Call `DeepCopy` before changing one. controller-runtime's cached client already copies for you.
+
+**Watch everything you read.** If the reconcile reads Deployments, Secrets or ConfigMaps, the controller needs `Owns` or `Watches` for them. Otherwise it only notices their changes by accident.
+
+**Never block.** A reconcile that sleeps or polls in a loop holds a worker, and by default a controller has one. Return `RequeueAfter` and let the queue bring the key back.
+
+**Own each field once.** Two controllers that set the same field, such as `spec.replicas` on a Deployment that an autoscaler also scales, undo each other forever. Leave fields you don't own unset. Server-side apply records a manager for every field and reports a conflict when a second manager tries to change one.
+
+## A few more
+
+**Acting before the cache syncs.** Until the first list loads, the cache looks empty. controller-runtime waits for you, but a hand-built client-go controller must call `WaitForCacheSync`, or it will "recreate" everything on startup.
+
+**Missing RBAC for reads.** The cached client lists and watches every kind you read, so `get` alone isn't enough. A missing verb shows up as `forbidden` errors in the logs, and the cache for that kind never syncs.
+
+**Cross-namespace owners.** An owner reference to an object in another namespace isn't rejected. The garbage collector treats the owner as missing and may delete the child. Owners must be in the same namespace, or cluster-scoped.
+
+**Finalizers with nothing behind them.** A finalizer added by a controller that is later uninstalled leaves every object stuck in Terminating. Only add one for real outside cleanup, and remove it on every path once that's done.
+
+**Branching on the event.** Reconcile doesn't know whether it was called for a create, an update or a delete, and trying to find out leads to state that drifts. Read everything and compute the whole desired state on every pass.
+
+**One controller for many kinds.** The Kubebuilder book recommends one controller per kind: it keeps each reconcile small, isolates errors, and avoids races between kinds that depend on each other.
+
+## Key takeaways
+
+- Assume reads are slightly stale. Deterministic names turn a stale read into a harmless AlreadyExists.
+- Every write is an event. Don't write what didn't change.
+- Return errors, never block, and let the queue handle timing.
+- Copy before you modify, watch what you read, and own each field once.

@@ -6,6 +6,176 @@ icon: refresh-cw
 group: building
 builds_on: [controllers]
 position: [300, 0]
+sources:
+  - title: controller-runtime reconcile package
+    url: https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/reconcile
+  - title: controller-runtime FAQ
+    url: https://github.com/kubernetes-sigs/controller-runtime/blob/main/FAQ.md
+  - title: controller-runtime controllerutil package
+    url: https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/controller/controllerutil
+  - title: Kubebuilder book, good practices
+    url: https://book.kubebuilder.io/reference/good-practices
+  - title: Kubebuilder book, using finalizers
+    url: https://book.kubebuilder.io/reference/using-finalizers
+  - title: Owners and Dependents
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/
+  - title: Garbage Collection
+    url: https://kubernetes.io/docs/concepts/architecture/garbage-collection/
+  - title: Finalizers
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+  - title: Kubernetes API Conventions, typical status properties
+    url: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+  - title: apimachinery meta.SetStatusCondition
+    url: https://pkg.go.dev/k8s.io/apimachinery/pkg/api/meta#SetStatusCondition
 ---
 
-Coming soon: a lesson on reconcile loops.
+Everything else in a controller exists to call one function at the right time. **Reconcile** takes the name of one object and makes the world match it. This lesson is about writing that function well: what order to do things in, how to own what you create, how to report status, and what to return.
+
+The examples use controller-runtime, where Reconcile has this signature:
+
+```go
+func (r *WebsiteReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error)
+```
+
+`req` holds a namespace and a name, nothing else. The controller below manages a `Website` <Term to="kubernetes/custom-resources">custom resource</Term>: for each Website it runs a Deployment, creates a DNS record at an outside provider, and reports a `Ready` condition.
+
+## Step through a reconcile
+
+<Figure title="One Reconcile, four situations" caption="Step through each scenario. The left side is the reconcile function, the right side is what is stored in the cluster after each step. Watch how each pass ends, and what starts the next one.">
+  <ReconcileStepper />
+</Figure>
+
+The same function handled a new Website, a deleted Deployment, a write conflict and a deletion, without a single `if created` or `if updated`. Its order is the usual one:
+
+1. **Get the object.** If it's gone, return with no error. There is nothing left to manage, and owned children are cleaned up by the garbage collector.
+2. **Handle deletion.** If `deletionTimestamp` is set, clean up whatever the garbage collector can't reach, remove your finalizer, and stop.
+3. **Make sure your finalizer is there**, before you create anything outside the cluster.
+4. **Make each child match.** Create what's missing, update what's different, leave what's right alone.
+5. **Write status** from what you observed.
+
+## Level-triggered, not edge-triggered
+
+The request doesn't say what happened. The controller-runtime docs spell it out: if you're responding to a pod being deleted, the request won't say so; the reconcile observes the pod is missing when it reads the cluster's state.
+
+That shapes how you write the function. The controller-runtime FAQ answers the question "how do I have different logic for create, update and delete?" with: you should not. A reconcile reads all the state it needs and writes what's missing, every time. That makes it correct after missed events, merged events, restarts and resyncs, because all of those look the same: here is a name, make it right.
+
+In practice, reconcile functions are **idempotent**. Running one twice in a row does nothing the second time. That rules out a few habits:
+
+- Don't count or accumulate across calls ("add one more replica"). Compute the desired state from the spec every time.
+- Don't keep state in the controller's memory that the cluster doesn't have. It vanishes on restart, and a second replica doesn't share it.
+- Don't call an outside API in a way that repeats an action, like "send a welcome email", without recording that you did it.
+
+## Own what you create
+
+Every object a controller creates for its parent should carry a **controller owner reference** back to it. controller-runtime sets one in a line:
+
+```go
+deploy := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: site.Name, Namespace: site.Namespace}}
+
+_, err := controllerutil.CreateOrUpdate(ctx, r.Client, deploy, func() error {
+	deploy.Spec.Replicas = ptr.To(site.Spec.Replicas)
+	deploy.Spec.Selector = &metav1.LabelSelector{MatchLabels: labelsFor(site)}
+	deploy.Spec.Template = podTemplateFor(site)
+	return controllerutil.SetControllerReference(site, deploy, r.Scheme)
+})
+```
+
+The Deployment then carries:
+
+```yaml
+metadata:
+  name: shop
+  ownerReferences:
+    - apiVersion: web.example.com/v1
+      kind: Website
+      name: shop
+      uid: 6f1c2e04-3b9a-4d55-9a8e-1f0c7d2b4e61
+      controller: true
+      blockOwnerDeletion: true
+```
+
+That one field does two jobs:
+
+- **Cleanup.** When the Website is deleted, the garbage collector deletes the Deployment, and the Deployment's ReplicaSets and pods after it. Your reconcile never needs a "delete children" branch. <Term to="kubernetes/metadata">Object metadata</Term> covers owners and cascading deletion.
+- **Wake-ups.** When the Deployment changes, the controller can map the event to its owner and reconcile the right Website. In controller-runtime that's `Owns(&appsv1.Deployment{})`, covered in <Term to="controllers/controller-runtime">controller-runtime</Term>.
+
+Owner references have rules. An object can have only one controller owner. A namespaced owner must be in the **same namespace**: cross-namespace owner references are disallowed. A cluster-scoped object can only be owned by a cluster-scoped one. The API server doesn't reject a write that breaks these rules. The garbage collector finds it later: a namespaced owner in another namespace counts as absent, which can get the child deleted, and a namespaced owner of a cluster-scoped object can never be resolved.
+
+`CreateOrUpdate` reads the object, runs your function to set the fields you care about, and only sends an update if something changed. Set the fields you own and leave the rest alone, since the API server and other controllers fill in defaults you don't want to fight over.
+
+## Finalizers for what the cluster can't see
+
+Owner references can only clean up Kubernetes objects. The DNS record lives at an outside provider, so the garbage collector can't reach it. A **finalizer** makes the API server wait for you: while your finalizer is in the list, deleting the Website only sets `deletionTimestamp`, and the object stays until you remove the finalizer.
+
+```go
+const dnsFinalizer = "web.example.com/dns"
+
+func (r *WebsiteReconciler) cleanUp(ctx context.Context, site *webv1.Website) (ctrl.Result, error) {
+	if controllerutil.ContainsFinalizer(site, dnsFinalizer) {
+		if err := r.dns.Delete(ctx, site.Spec.Host); err != nil {
+			return ctrl.Result{}, err // keep the finalizer and retry
+		}
+		controllerutil.RemoveFinalizer(site, dnsFinalizer)
+		if err := r.Update(ctx, site); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	return ctrl.Result{}, nil
+}
+```
+
+Add the finalizer before you create the outside resource, so a delete that comes right after can never skip the cleanup. And remember the cost: if the controller is uninstalled or broken, objects with its finalizer stay in `Terminating` until someone removes it by hand. Only add a finalizer when there's something outside the cluster to clean up.
+
+## Write status from what you saw
+
+Status is the controller's report: what it observed on this pass. Two habits make it trustworthy, and both come from <Term to="kubernetes/conditions">Status and conditions</Term>:
+
+- Set `observedGeneration` to the `metadata.generation` you just acted on, so readers can tell whether the status is about the latest spec.
+- Use conditions, with one summary condition, usually `Ready`.
+
+With the status subresource enabled on your CRD, write status through the `/status` endpoint. It ignores any spec changes in the object you send, writes to the main resource ignore status, and a status write doesn't bump `generation`:
+
+```go
+meta.SetStatusCondition(&site.Status.Conditions, metav1.Condition{
+	Type:               "Ready",
+	Status:             metav1.ConditionFalse,
+	Reason:             "Progressing",
+	Message:            fmt.Sprintf("%d of %d replicas ready", deploy.Status.ReadyReplicas, site.Spec.Replicas),
+	ObservedGeneration: site.Generation,
+})
+site.Status.ObservedGeneration = site.Generation
+
+if err := r.Status().Update(ctx, site); err != nil {
+	return ctrl.Result{}, err
+}
+```
+
+`meta.SetStatusCondition` adds or updates the condition by type, and only moves `lastTransitionTime` when `status` actually changes. It also returns whether anything changed, which is handy: when nothing did, skip the write. Every write is an event that wakes your controller again, so a reconcile that has nothing to report should write nothing.
+
+## Conflicts are normal
+
+Every object carries a `resourceVersion`. An `Update` sends the version you read, and if someone else wrote in between, the API server answers **409 Conflict** and stores nothing. With a cache that may be a few milliseconds behind, you'll see conflicts regularly. They're not a bug.
+
+The fix is boring on purpose: return the error. The key goes back on the queue with backoff, the next pass reads the fresh object, recomputes everything from scratch, and writes again. Don't loop and retry inside Reconcile; the queue already does that. Use a patch instead of an update when you only want to change a few fields and don't need the conflict check, for example `r.Status().Patch(ctx, site, client.MergeFrom(before))`.
+
+## What to return
+
+| Return | Meaning |
+|---|---|
+| `ctrl.Result{}, nil` | Done. Wait for the next event. |
+| `ctrl.Result{}, err` | Failed. Retry with exponential backoff. |
+| `ctrl.Result{RequeueAfter: time.Minute}, nil` | Done for now, but look again in a minute, for example to poll something outside the cluster |
+| `ctrl.Result{}, reconcile.TerminalError(err)` | Failed in a way retrying won't fix. Log it, don't retry. |
+
+An error and a `RequeueAfter` together don't mix: when the error is non-nil, the result is ignored. `Requeue: true` still exists but is deprecated in favor of `RequeueAfter`.
+
+If you're waiting on another Kubernetes object, such as pods becoming ready, don't poll. Watch it, and its change will queue you. Reach for `RequeueAfter` only for things that don't produce events.
+
+## Key takeaways
+
+- Reconcile gets a name, not an event. Read everything, compute what should exist, fix the difference, report.
+- Make it idempotent: a second run right after the first changes nothing.
+- Give every child a controller owner reference, in the same namespace, for cleanup and for wake-ups.
+- Use a finalizer only for resources outside the cluster, and add it before you create them.
+- Write status through /status with observedGeneration and conditions, and skip the write when nothing changed.
+- Return errors and let the queue retry. Conflicts are expected.

@@ -7,6 +7,96 @@ group: machinery
 builds_on: [controllers]
 optional: true
 position: [-260, 130]
+sources:
+  - title: client-go workqueue package
+    url: https://pkg.go.dev/k8s.io/client-go/util/workqueue
+  - title: client-go default rate limiters (source)
+    url: https://github.com/kubernetes/client-go/blob/master/util/workqueue/default_rate_limiters.go
+  - title: client-go under the hood (sample-controller)
+    url: https://github.com/kubernetes/sample-controller/blob/master/docs/controller-client-go.md
+  - title: controller-runtime reconcile package
+    url: https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/reconcile
+  - title: controller-runtime controller options
+    url: https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/controller
 ---
 
-Coming soon: a lesson on work queues.
+Between the event handlers and the reconcile sits a **work queue**. Handlers add keys to it as fast as events arrive. Workers take keys off it as fast as they can reconcile. The queue is what lets the two run at different speeds, and its rules do a lot of quiet work.
+
+The client-go docs list its guarantees:
+
+- **Fair:** items are processed in the order they were added.
+- **Stingy:** an item is never processed by two workers at once, and if it's added several times before it's processed, it's processed once.
+- **Multiple consumers and producers:** an item may be added again while it's being processed, and then it's processed again afterwards.
+
+## Watch the rules work
+
+<Figure title="The work queue" caption="Send 5 events for shop while the queue is empty, then send one more while shop is being processed. Make blog fail and watch its retry delay double. Add workers and send events for all three keys.">
+  <WorkQueue />
+</Figure>
+
+## Duplicates collapse
+
+Five events for `web/shop` add one key, not five. The queue keeps a set of the keys it holds, and `Add` does nothing for a key that is already waiting. When the worker gets to `shop`, it reads the current object, which already reflects all five changes, so nothing was lost.
+
+This is how a controller survives bursts. A rollout that touches a hundred pods in a second produces a hundred pod events, but if they all belong to one ReplicaSet, they become a single reconcile of that ReplicaSet.
+
+## One worker per key
+
+The queue tracks which keys are being processed. A worker calls `Get` to take a key and `Done` when it's finished. While a key is out, another `Add` for it doesn't make it available to a second worker. The key is marked **dirty** instead, and `Done` puts it back in the queue so the change is picked up on the next pass.
+
+That gives every controller a useful guarantee for free: two reconciles of the same object never run at the same time, so the reconcile never needs locks for its own object. Different keys can run in parallel on several workers.
+
+## Retries with backoff
+
+When a reconcile fails, the worker hands the key back with `AddRateLimited`. The queue asks its rate limiter how long to wait, and only re-adds the key after that delay. On success, the worker calls `Forget` so the limiter drops the key's failure count. A worker loop in client-go looks like this:
+
+```go
+func (c *Controller) processNextItem(ctx context.Context) bool {
+	key, shutdown := c.queue.Get()
+	if shutdown {
+		return false
+	}
+	defer c.queue.Done(key)
+
+	if err := c.reconcile(ctx, key); err != nil {
+		c.queue.AddRateLimited(key) // try again later, with backoff
+		return true
+	}
+	c.queue.Forget(key) // success: reset this key's backoff
+	return true
+}
+```
+
+The default controller rate limiter combines two limits and uses whichever is slower:
+
+| Limiter | Rule | Effect |
+|---|---|---|
+| Per item, exponential | 5ms × 2ⁿ for the nth failure, capped at 1000s | A broken key backs off: 5ms, 10ms, 20ms… up to about 16 minutes |
+| Overall, token bucket | 10 retries a second, bursts of 100 | A wave of failures can't flood the API server |
+
+Forgetting `Forget` is a classic bug: the key's failure count never resets, so the next unrelated error starts at a long delay.
+
+## Scheduling a later look
+
+Sometimes a reconcile has nothing to retry but needs to check again later: a certificate not yet issued, a cloud load balancer still provisioning. `AddAfter(key, d)` adds the key after a fixed delay, outside the rate limiter. In controller-runtime that's what returning `ctrl.Result{RequeueAfter: d}` does.
+
+## Workers in controller-runtime
+
+controller-runtime builds the queue and the worker loop for you. Your reconcile's return value picks the path:
+
+| Reconcile returns | The queue |
+|---|---|
+| `ctrl.Result{}, nil` | Forgets the key. Done until the next event. |
+| `ctrl.Result{}, err` | Requeues the key with `AddRateLimited` |
+| `ctrl.Result{RequeueAfter: 30 * time.Second}, nil` | Forgets the failures and adds the key again after 30 seconds |
+| `ctrl.Result{}, reconcile.TerminalError(err)` | Logs and records the error, but doesn't retry |
+
+The number of workers is `MaxConcurrentReconciles`, which defaults to **1**. One worker is often enough, because reconciles are short and most of their time is spent waiting on the API server. Raise it when you have many objects and slow reconciles. The one-worker-per-key rule still holds, so raising it is safe for your own object.
+
+## Key takeaways
+
+- The queue holds keys. Adding a key that is already waiting does nothing, so bursts collapse.
+- A key is never processed by two workers at once. Changes that arrive mid-reconcile mark it dirty and it runs again.
+- Failures retry with per-key exponential backoff, from 5ms up to 1000s, under an overall cap of 10 a second.
+- `Forget` resets a key's backoff after success. `AddAfter` schedules a later check without counting as a failure.
+- controller-runtime runs one worker per controller unless you raise MaxConcurrentReconciles.
