@@ -1,11 +1,157 @@
 ---
 title: Zones and regions
-summary: Spread pods across zones and keep them in the right region.
+summary: Spread replicas across zones so one outage can't take them all, and keep pods in the region they belong in.
 kind: topic
 icon: earth
 group: cluster
 builds_on: [node-selection]
 position: [0, -800]
+sources:
+  - title: Running in multiple zones
+    url: https://kubernetes.io/docs/setup/best-practices/multiple-zones/
+  - title: Pod Topology Spread Constraints
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/
+  - title: Well-Known Labels, Annotations and Taints
+    url: https://kubernetes.io/docs/reference/labels-annotations-taints/
+  - title: Assigning Pods to Nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+  - title: Service
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
 ---
 
-Coming soon: a lesson on zones and regions.
+Machines fail together. A power fault, a network partition or a bad deploy at a cloud provider can take out a whole data center at once, and every node in it. Cloud providers group their data centers into **zones**, also called availability zones, which are built to fail independently, and group nearby zones into **regions**. One Kubernetes cluster can span several zones of a region, and it needs to know which node is where so it can keep replicas apart.
+
+That's two jobs. Spreading pods across zones so one outage can't take every replica, and keeping pods inside the region or zones they belong in.
+
+## Nodes know where they are
+
+When a node starts, its kubelet, or your cloud's controller manager, labels it with where it runs:
+
+```yaml
+metadata:
+  labels:
+    kubernetes.io/hostname: worker-a1b2
+    topology.kubernetes.io/region: eu-west-1
+    topology.kubernetes.io/zone: eu-west-1b
+```
+
+These are well-known labels: every tool that cares about topology reads them. Each label key splits the nodes into **topology domains**, the groups of nodes that share a value. With `topology.kubernetes.io/zone` there's one domain per zone. With `kubernetes.io/hostname`, every node is its own domain.
+
+```sh
+kubectl get nodes -L topology.kubernetes.io/zone
+```
+
+Kubernetes doesn't create nodes, so spreading the nodes themselves across zones is your job or your cloud's, usually by giving a node group several zones. If every node is in one zone, no amount of pod spreading helps.
+
+## Keeping pods in a place
+
+To pin pods to a region or a set of zones, use the node affinity from <Term to="kubernetes/node-selection">node selection</Term> on these labels:
+
+```yaml
+spec:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: topology.kubernetes.io/zone
+                operator: In
+                values: [eu-west-1a, eu-west-1b]
+```
+
+Storage pins pods too. A cloud disk lives in one zone, and when a PersistentVolume is tied to a zone, Kubernetes labels it with that zone. The scheduler then only places pods that use the volume onto nodes in the same zone. That's why a pod with a zonal volume can go `Pending` when its zone is full even though other zones have room. A StorageClass can restrict which zones its volumes are created in, which the <Term to="apps/persistent-volumes">persistent volumes</Term> lesson builds on.
+
+## Spreading pods out
+
+Node affinity says where pods may go. To say how evenly they should be shared out, use **topology spread constraints**:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 6
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: web
+      containers:
+        - name: web
+          image: web:1.4
+```
+
+The fields read as one sentence: count the pods matching `labelSelector` in each domain of `topologyKey`, and keep the difference within `maxSkew`.
+
+The difference is called **skew**. For each candidate node, the scheduler takes the number of matching pods already in that node's domain, adds one for the new pod, and subtracts the smallest count in any domain, the **global minimum**. With zones holding 2, 2 and 1 pods and `maxSkew: 1`, a new pod in either of the first two zones would give a skew of `3 − 1 = 2`, which is too much, so it can only go to the third.
+
+`whenUnsatisfiable` decides what happens when no node keeps the skew within bounds:
+
+- **`DoNotSchedule`**, the default, makes it a hard rule: the pod stays `Pending`.
+- **`ScheduleAnyway`** makes it a preference: the scheduler favours nodes that reduce the skew, alongside its other scoring, and places the pod regardless.
+
+<Figure title="Spreading across zones" caption="Six nodes in three zones, three pod slots each. Add replicas one at a time and read each node's skew. Then fill up eu-west-1c: it still counts as a zone with zero pods, so with DoNotSchedule and maxSkew 1 the other zones can't take more than one each, and new replicas go Pending. Switch to ScheduleAnyway or maxSkew 2 and they're placed. Remove pods from one zone to see that nothing rebalances.">
+  <SpreadPlayground />
+</Figure>
+
+The full zone in that figure is the trap to remember. A domain still counts toward the global minimum when it has no room left, so with a strict constraint a full zone can block scaling in every zone. Use `ScheduleAnyway`, a larger `maxSkew`, or make sure every zone can grow.
+
+### The finer controls
+
+Several constraints on one pod are combined with AND, so a common pattern spreads across zones and across nodes at once, with two entries. A few more fields tune the counting:
+
+| Field | What it does |
+|---|---|
+| `minDomains` | With `DoNotSchedule`, treats the global minimum as 0 until at least this many domains exist, so pods spread to new zones instead of piling into the first ones |
+| `matchLabelKeys` | Adds the incoming pod's values for these label keys to the selector. With `pod-template-hash`, each Deployment revision is spread on its own during a rollout |
+| `nodeAffinityPolicy` | `Honor`, the default, counts only nodes the pod's node affinity allows. `Ignore` counts all of them |
+| `nodeTaintsPolicy` | `Ignore`, the default, counts tainted nodes too. `Honor` skips nodes with taints the pod doesn't tolerate |
+
+Nodes without the `topologyKey` label are skipped entirely: the pod can't land on them, and pods already there don't count. A node labelled `zone-typo` instead of `zone` is invisible to the constraint.
+
+### Defaults and anti-affinity
+
+Pods that set no constraints still get spread a little. Unless the cluster is configured otherwise, the scheduler applies built-in soft defaults to pods that belong to a Service, ReplicaSet, StatefulSet or ReplicationController:
+
+```yaml
+defaultConstraints:
+  - maxSkew: 3
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: ScheduleAnyway
+  - maxSkew: 5
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+```
+
+Pod anti-affinity can also keep replicas apart, but it's all or nothing per domain: at most one matching pod per zone, for instance. Spread constraints allow controlled unevenness, which is what you want when you have more replicas than zones.
+
+## What spreading doesn't do
+
+Spread constraints are checked when a pod is scheduled, and never again. Scaling a Deployment down can leave the survivors bunched in one zone, and losing a zone doesn't move pods back when it returns. The descheduler, a separate project, can evict pods to rebalance them.
+
+The scheduler also only knows the zones that have nodes right now. If a node group in one zone has scaled to zero, that zone doesn't exist as far as spreading is concerned until a node appears there, so a node autoscaler needs to understand the constraints itself. <Term to="apps/scaling">Scaling</Term> covers node autoscalers.
+
+And make sure the pods match their own `labelSelector`. A pod that doesn't is never counted, so any number of them can pile into one domain.
+
+## Routing traffic by zone
+
+Spreading pods doesn't change how traffic reaches them. By default a <Term to="kubernetes/services">Service</Term> sends each connection to any ready pod, in any zone, and cross-zone traffic can cost money and latency. A Service's `trafficDistribution` field states a preference instead: `PreferSameZone` routes to endpoints in the client's zone when there are some, and `PreferSameNode` to endpoints on the client's own node. Cloud load balancers may also have zone-aware behaviour of their own.
+
+## Key takeaways
+
+- Nodes carry `topology.kubernetes.io/region` and `topology.kubernetes.io/zone` labels, and each topology key splits them into domains.
+- Node affinity on those labels keeps pods in a region or zones. Zonal volumes pin pods to their volume's zone.
+- Topology spread constraints keep the skew, a domain's count minus the global minimum, within `maxSkew`.
+- `DoNotSchedule` leaves pods Pending when the skew can't be kept. A full zone still counts, which can block scaling everywhere.
+- Spreading happens only at scheduling time. Nothing rebalances pods afterwards.
