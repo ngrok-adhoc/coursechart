@@ -1,8 +1,9 @@
 import { animate, motion, useTransform } from 'motion/react'
-import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentType, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentType, type CSSProperties, type PointerEvent } from 'react'
 import { useCoursechart } from '../context'
 import type { Camera, NodeProps, Space, Topic } from '../types'
-import { GroupOutlines, GroupTabs, outlinesOf } from './GroupLayer'
+import { COMPACT } from '../compact'
+import { boundsOf, GroupOutlines, GroupTabs, outlinesOf } from './GroupLayer'
 
 const MIN_ZOOM = 0.4
 const MAX_ZOOM = 2
@@ -19,13 +20,34 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
   const { go, stateOf } = useCoursechart()
   const viewport = useRef<HTMLDivElement>(null)
 
-  // Start each space centred on its topics, or on the topic the URL opened.
-  useLayoutEffect(() => {
+  const outlines = useMemo(() => outlinesOf(space), [space])
+  // Where the map rests: centred on its topics at full size, or on phones zoomed out to fit the whole map below the chapters button.
+  const home = useRef({ x: 0, y: 0, zoom: 1 })
+  const findHome = () => {
     const xs = space.topics.map((t) => t.position.x)
     const ys = space.topics.map((t) => t.position.y)
-    camera.x.set(selected ? selected.position.x : (Math.min(...xs) + Math.max(...xs)) / 2)
-    camera.y.set(selected ? selected.position.y : (Math.min(...ys) + Math.max(...ys)) / 2)
-    camera.zoom.set(1)
+    home.current = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2, zoom: 1 }
+    if (matchMedia(COMPACT).matches) {
+      const [top, side, bottom] = [72, 16, 16]
+      // Labels grow as the map zooms out, so fit at full size, then refit at the zoom that gives until it settles.
+      let zoom = 1
+      let b = boundsOf(space, outlines, zoom)
+      for (let pass = 0; pass < 3; pass++) {
+        zoom = Math.min(1, (camera.width.get() - 2 * side) / (b.x1 - b.x0), (camera.height.get() - top - bottom) / (b.y1 - b.y0))
+        b = boundsOf(space, outlines, zoom)
+      }
+      home.current = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 - (top - bottom) / 2 / zoom, zoom }
+    }
+    return home.current
+  }
+  const minZoom = () => Math.min(MIN_ZOOM, home.current.zoom)
+
+  // Start each space at home, or on the topic the URL opened.
+  useLayoutEffect(() => {
+    const { x, y, zoom } = findHome()
+    camera.x.set(selected ? selected.position.x : x)
+    camera.y.set(selected ? selected.position.y : y)
+    camera.zoom.set(zoom)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [space])
 
@@ -36,7 +58,7 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
     if (!selected) {
       if (!dived.current) return
       dived.current = false
-      const controls = animate(camera.zoom, 1, spring)
+      const controls = animate(camera.zoom, home.current.zoom, spring)
       return () => controls.stop()
     }
     dived.current = true
@@ -48,28 +70,62 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
     return () => controls.forEach((c) => c.stop())
   }, [selected, camera])
 
+  // Until the learner moves the map, follow the screen as it rotates or resizes.
+  const moved = useRef(false)
+  useEffect(() => {
+    const refit = () => {
+      if (moved.current || dived.current) return
+      const { x, y, zoom } = findHome()
+      camera.x.set(x)
+      camera.y.set(y)
+      camera.zoom.set(zoom)
+    }
+    const offWidth = camera.width.on('change', refit)
+    const offHeight = camera.height.on('change', refit)
+    return () => {
+      offWidth()
+      offHeight()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [space, camera])
+
+  // Zoom by `factor` around a point on screen, keeping the map under it in place.
+  const zoomAt = (factor: number, clientX: number, clientY: number) => {
+    const zoom = camera.zoom.get()
+    const next = Math.min(MAX_ZOOM, Math.max(minZoom(), zoom * factor))
+    const dx = clientX - camera.width.get() / 2
+    const dy = clientY - camera.height.get() / 2
+    camera.x.set(camera.x.get() + dx / zoom - dx / next)
+    camera.y.set(camera.y.get() + dy / zoom - dy / next)
+    camera.zoom.set(next)
+  }
+
   // Wheel zoom around the pointer. React's onWheel is passive, so it cannot stop page zoom.
   useEffect(() => {
     const el = viewport.current!
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
-      const zoom = camera.zoom.get()
-      const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * Math.exp(-event.deltaY * 0.0015)))
-      const dx = event.clientX - camera.width.get() / 2
-      const dy = event.clientY - camera.height.get() / 2
-      camera.x.set(camera.x.get() + dx / zoom - dx / next)
-      camera.y.set(camera.y.get() + dy / zoom - dy / next)
-      camera.zoom.set(next)
+      moved.current = true
+      zoomAt(Math.exp(-event.deltaY * 0.0015), event.clientX, event.clientY)
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera])
 
-  const drag = useRef<{ id: number; x: number; y: number } | null>(null)
+  // One pointer pans and two pinch. A press on a node becomes a pan once it travels, and then does not open the topic.
+  const pointers = useRef(new Map<number, { x: number; y: number }>()).current
+  const press = useRef({ x: 0, y: 0, dragging: false })
+  const spread = () => {
+    const [a, b] = [...pointers.values()]
+    return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) } : { ...a, d: 0 }
+  }
+  const release = (event: PointerEvent) => {
+    pointers.delete(event.pointerId)
+  }
   const tx = useTransform(() => camera.width.get() / 2 - camera.x.get() * camera.zoom.get())
   const ty = useTransform(() => camera.height.get() / 2 - camera.y.get() * camera.zoom.get())
   const byId = new Map(space.topics.map((t) => [t.id, t]))
-  const outlines = useMemo(() => outlinesOf(space), [space])
   const groupColor = new Map(space.groups.map((g) => [g.id, g.color]))
 
   return (
@@ -77,21 +133,37 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
       ref={viewport}
       className="cc-viewport"
       onPointerDown={(event) => {
-        if ((event.target as Element).closest('.cc-node-anchor')) return
-        drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY }
-        event.currentTarget.setPointerCapture(event.pointerId)
+        // The first finger down starts a new gesture, even if the last one ended without a pointerup.
+        if (event.isPrimary) {
+          pointers.clear()
+          press.current = { x: event.clientX, y: event.clientY, dragging: false }
+        }
+        pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
       }}
       onPointerMove={(event) => {
-        const d = drag.current
-        if (!d || d.id !== event.pointerId) return
+        const p = pointers.get(event.pointerId)
+        if (!p) return
+        if (!press.current.dragging) {
+          if (pointers.size === 1 && Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) < 6) return
+          press.current.dragging = moved.current = true
+          for (const id of pointers.keys()) event.currentTarget.setPointerCapture(id)
+        }
+        const before = spread()
+        p.x = event.clientX
+        p.y = event.clientY
+        const after = spread()
         const zoom = camera.zoom.get()
-        camera.x.set(camera.x.get() - (event.clientX - d.x) / zoom)
-        camera.y.set(camera.y.get() - (event.clientY - d.y) / zoom)
-        d.x = event.clientX
-        d.y = event.clientY
+        camera.x.set(camera.x.get() - (after.x - before.x) / zoom)
+        camera.y.set(camera.y.get() - (after.y - before.y) / zoom)
+        if (before.d > 0 && after.d > 0) zoomAt(after.d / before.d, after.x, after.y)
       }}
-      onPointerUp={() => (drag.current = null)}
-      onPointerCancel={() => (drag.current = null)}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onClickCapture={(event) => {
+        // A click that ends a pan is not a tap on the node under it. Keyboard clicks have no detail.
+        if (press.current.dragging && event.detail > 0) event.stopPropagation()
+        press.current.dragging = false
+      }}
     >
       <motion.div className={`cc-world${selected ? ' is-behind-lesson' : ''}`} style={{ x: tx, y: ty, scale: camera.zoom, '--cc-zoom': camera.zoom } as never}>
         <GroupOutlines outlines={outlines} />

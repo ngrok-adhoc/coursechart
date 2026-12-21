@@ -25,12 +25,16 @@ interface Outline {
 const grow = (b: Box, by: number): Box => ({ x0: b.x0 - by, y0: b.y0 - by, x1: b.x1 + by, y1: b.y1 + by })
 const union = (a: Box, b: Box): Box => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) })
 
-/** The area a topic covers: its node, and the label that hangs below it, estimated from the title. */
-function topicBox(topic: Topic): Box {
+/**
+ * The area a topic covers: its node, and the label that hangs below it, estimated from the title.
+ * Zoomed out, landmark labels grow to stay readable (see .cc-node--landmark .cc-node-label).
+ */
+function topicBox(topic: Topic, zoom = 1): Box {
   const r = radius[topic.kind]
   const { x, y } = topic.position
-  const half = Math.max(r, topic.title.length * (topic.kind === 'landmark' ? 4.4 : 3.8))
-  return { x0: x - half, y0: y - r, x1: x + half, y1: y + r + 34 + (topic.optional ? 14 : 0) }
+  const grown = topic.kind === 'landmark' ? Math.max(1, 0.8 / zoom) : 1
+  const half = Math.max(r, topic.title.length * (topic.kind === 'landmark' ? 4.4 : 3.8) * grown)
+  return { x0: x - half, y0: y - r, x1: x + half, y1: y + r + (34 + (topic.optional ? 14 : 0)) * grown }
 }
 
 /**
@@ -62,6 +66,12 @@ export function outlinesOf(space: Space): Outline[] {
     const box = boxOf(group)
     return box ? [{ group, box }] : []
   })
+}
+
+/** The area the whole map covers at a zoom: every topic with its label, and every outline with its tab. */
+export function boundsOf(space: Space, outlines: Outline[], zoom: number): Box {
+  const boxes = [...space.topics.map((t) => topicBox(t, zoom)), ...outlines.map(({ box }) => ({ ...box, y0: box.y0 - 14 / zoom }))]
+  return boxes.reduce(union)
 }
 
 /** Faint dashed outlines behind the map, one per group. */

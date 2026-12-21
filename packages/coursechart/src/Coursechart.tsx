@@ -4,6 +4,7 @@ import { StarfieldBackground } from './background/StarfieldBackground'
 import { CoursechartContext, type CoursechartContextValue } from './context'
 import { LessonView } from './lesson/LessonView'
 import { DefaultNode } from './map/DefaultNode'
+import { Legend } from './map/Legend'
 import { ChapterSidebar } from './nav/ChapterSidebar'
 import { CourseMenu } from './nav/CourseMenu'
 import { SpaceMap } from './map/SpaceMap'
@@ -162,20 +163,11 @@ export function Coursechart({ course, components, background: Background = Starf
           </AnimatePresence>
           <div className="cc-hint">
             <span>{shown.tagline}</span>
-            <div className="cc-legend" aria-hidden>
-              <span><i className="cc-key cc-key--completed" />Finished</span>
-              <span><i className="cc-key cc-key--next" />Up next</span>
-              <span><i className="cc-key cc-key--further" />Further out</span>
-              <span>
-                <svg className="cc-key-line" viewBox="0 0 28 10"><path d="M2 5H26M17 1.5L21 5L17 8.5" /></svg>
-                Builds on
-              </span>
-              <span>
-                <svg className="cc-key-line cc-key-line--related" viewBox="0 0 28 10"><path d="M3 5H25" /></svg>
-                Related
-              </span>
-            </div>
-            <span className="cc-hint-keys">Drag to pan · Scroll to zoom</span>
+            <Legend />
+            <span className="cc-hint-keys">
+              Drag to pan · <span className="cc-hint-mouse">Scroll</span>
+              <span className="cc-hint-touch">Pinch</span> to zoom
+            </span>
           </div>
         </div>
       </CoursechartContext.Provider>
