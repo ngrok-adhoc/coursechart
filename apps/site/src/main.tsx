@@ -34,6 +34,7 @@ import * as security from './components/security'
 import * as ops from './components/ops'
 import * as spinup from './components/spinup'
 import * as resources from './components/resources'
+import * as controllers from './components/controllers'
 import * as traffic from './components/traffic'
 import * as storage from './components/storage'
 
@@ -70,6 +71,7 @@ createRoot(document.getElementById('root')!).render(
         ...ops,
         ...spinup,
         ...resources,
+        ...controllers,
         ...traffic,
         ...storage,
       }}

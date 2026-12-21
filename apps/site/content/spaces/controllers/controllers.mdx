@@ -5,6 +5,111 @@ kind: landmark
 icon: bot
 group: machinery
 position: [0, 0]
+sources:
+  - title: Controllers
+    url: https://kubernetes.io/docs/concepts/architecture/controller/
+  - title: Kubernetes API Concepts, efficient detection of changes
+    url: https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes
+  - title: client-go under the hood (sample-controller)
+    url: https://github.com/kubernetes/sample-controller/blob/master/docs/controller-client-go.md
+  - title: client-go tools/cache package
+    url: https://pkg.go.dev/k8s.io/client-go/tools/cache
+  - title: client-go workqueue package
+    url: https://pkg.go.dev/k8s.io/client-go/util/workqueue
+  - title: controller-runtime package overview
+    url: https://pkg.go.dev/sigs.k8s.io/controller-runtime
+  - title: Leases
+    url: https://kubernetes.io/docs/concepts/architecture/leases/
+  - title: Operator pattern
+    url: https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
 ---
 
-Coming soon: a lesson on controllers.
+A **controller** is a program that watches objects in the Kubernetes API and works to make the world match them. The Deployment controller, the scheduler, the garbage collector and every operator you install are all controllers. <Term to="kubernetes/objects">Kubernetes objects</Term> covers the idea: observe, diff, act, report, forever. This space is about how one is actually built, and how to write your own.
+
+From the outside a controller is one loop. Inside, it is five small parts in a pipeline, and almost every controller in the ecosystem uses the same five, because they come from the same Go library.
+
+## Five parts, one pipeline
+
+| Part | What it does | Where it comes from |
+|---|---|---|
+| **Reflector** | Lists every object of one kind, then holds a watch open and streams each change | client-go `tools/cache` |
+| **Informer and cache** | Applies each change to an in-memory copy of all those objects, then tells your code what changed | client-go `tools/cache` |
+| **Event handler** | Turns "this object changed" into a key, `namespace/name`, and adds it to the queue | Your code, or the framework |
+| **Work queue** | Holds the keys waiting to be processed, without duplicates, and retries failures with backoff | client-go `util/workqueue` |
+| **Reconcile** | Takes one key, reads the current state from the cache, and makes one round of changes through the API | Your code |
+
+The first two parts are about knowing what exists. The last two are about doing something about it. The handler in the middle is deliberately thin: it throws away the details of the event and keeps only the name.
+
+## Follow one change
+
+<Figure title="Inside a controller" caption="Edit a Website a few times quickly, create one, or delete one, and watch the change travel from the API server to a worker. Then drop the watch for a few seconds, and for six minutes, and compare how it recovers.">
+  <InformerPipeline />
+</Figure>
+
+A few things in that figure are true of every controller.
+
+**The edit reaches the controller as a watch event.** Nothing polls. The reflector keeps one long-lived watch request open per kind, and the API server streams every change down it in order, each stamped with a `resourceVersion`. If the connection drops, the reflector reconnects from the last version it saw. If that version is too old for the API server to replay, it lists everything again. <Term to="controllers/informers">Informers</Term> covers both paths.
+
+**The cache is updated before your code runs.** By the time a key reaches a worker, the informer's cache already holds the new version of the object, so the reconcile reads it from memory instead of asking the API server.
+
+**Three quick edits became one reconcile.** The queue holds keys, not events, and a key that is already waiting is not added twice. The worker then reads the object as it is *now*, which already includes all three edits. That is the practical meaning of level-triggered: the controller acts on the current state, so it never has to replay history. <Term to="controllers/work-queues">Work queues</Term> covers the queue's rules.
+
+**The controller's own write came back as an event.** Writing status changed the object, so the watch delivered that change too, and the key was queued again. The second pass found nothing to do. Every controller sees its own writes this way, which is harmless as long as a pass that finds nothing to do writes nothing.
+
+## Events become keys
+
+The event handler is where the event's details are dropped. With client-go it looks like this:
+
+```go
+informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+	AddFunc:    func(obj any) { enqueue(obj) },
+	UpdateFunc: func(old, new any) { enqueue(new) },
+	DeleteFunc: func(obj any) { enqueue(obj) },
+})
+
+func enqueue(obj any) {
+	key, err := cache.DeletionHandlingMetaNamespaceKeyFunc(obj) // "web/shop"
+	if err != nil {
+		return
+	}
+	queue.Add(key)
+}
+```
+
+Add, update and delete all do the same thing. The reconcile doesn't learn which one happened. When it runs, it looks the key up: if the object is there it makes the world match it, and if it isn't, the object was deleted and there is nothing left to manage.
+
+That can feel like throwing information away, but it's what makes controllers reliable. Events can be merged, missed during a disconnect, or replayed after a restart. A reconcile that only trusts the current state gives the same answer in all of those cases. <Term to="controllers/reconcile">Reconcile loops</Term> shows how to write one.
+
+## Reads from the cache, writes to the API server
+
+A controller reads constantly and writes rarely. Reading from its local cache keeps that cheap: a controller watching ten thousand pods doesn't send ten thousand GET requests every time it wakes up. It sends one LIST when it starts and then receives only the changes.
+
+Writes always go to the API server, the same way `kubectl` writes. The change then comes back through the watch like anyone else's. The gap between the two matters: right after a write, the cache may still show the old version for a few milliseconds. Well-written controllers expect that, and <Term to="controllers/controller-pitfalls">Controller pitfalls</Term> shows what happens when they don't.
+
+In one process, controllers share informers. The kube-controller-manager runs dozens of controllers, and the ReplicaSet controller, the Job controller and the DaemonSet controller all watch pods. They share one pod informer and one cache, so the API server sees one watch, not three.
+
+## Where controllers run
+
+The built-in controllers run inside **kube-controller-manager** in the <Term to="kubernetes/control-plane">control plane</Term>, one process holding many loops. Controllers you add, such as an operator for a <Term to="kubernetes/custom-resources">custom resource</Term>, usually run as a Deployment in the cluster and talk to the API server with a ServiceAccount, like any other client.
+
+Running two copies of a controller for availability raises a problem: both would act on every change. Controllers solve it with **leader election**. Every replica tries to hold a Lease object in the API. The one that holds it does the work and keeps renewing it. The others wait, and take over if the leader stops renewing. kube-controller-manager and kube-scheduler do exactly this when the control plane has several replicas.
+
+## The libraries you build with
+
+You rarely assemble the five parts by hand.
+
+| Layer | What it gives you | When you'd use it directly |
+|---|---|---|
+| **client-go** | The reflector, informers, listers and work queue as separate pieces | Kubernetes' own controllers, or when you need full control |
+| **controller-runtime** | All five parts wired together: you write the reconcile and declare what to watch | Most controllers written today |
+| **Kubebuilder** and **Operator SDK** | Project scaffolding, CRD and RBAC generation and test setup on top of controller-runtime | Starting a new controller or operator |
+
+The rest of this space follows that order: the machinery first, then <Term to="controllers/controller-runtime">controller-runtime</Term> and <Term to="controllers/kubebuilder">Kubebuilder</Term> for building one.
+
+## Key takeaways
+
+- A controller is a pipeline: reflector, informer cache, event handler, work queue, reconcile.
+- It learns about changes from a watch, not by polling, and keeps a local cache of everything it watches.
+- The queue holds keys, not events, so bursts of changes collapse into one reconcile that reads the current state.
+- Reads come from the cache and writes go to the API server. The cache can briefly lag behind your own writes.
+- Several replicas of a controller use a Lease so that only the leader acts.
