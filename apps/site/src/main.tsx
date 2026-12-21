@@ -26,6 +26,7 @@ import { NodeHeartbeat } from './components/cluster/NodeHeartbeat'
 import { SchedulerPlayground } from './components/cluster/SchedulerPlayground'
 import { TolerationMatcher } from './components/cluster/TolerationMatcher'
 import './components/cluster/cluster.css'
+import * as api from './components/api'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -52,6 +53,7 @@ createRoot(document.getElementById('root')!).render(
         SchedulerPlayground,
         TolerationMatcher,
         DrainPlayground,
+        ...api,
       }}
       storageKey="coursechart-site:progress"
     />

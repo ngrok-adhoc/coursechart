@@ -1,11 +1,161 @@
 ---
 title: Status and conditions
-summary: How objects report what is actually happening, and how to read it.
+summary: How objects report what is actually happening, and how to read a condition without fooling yourself.
 kind: topic
 icon: heart-pulse
 group: api
 builds_on: [objects]
 position: [0, 560]
+sources:
+  - title: Kubernetes API Conventions, typical status properties
+    url: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
+  - title: Objects in Kubernetes
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/
+  - title: Pod Lifecycle, pod conditions
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-conditions
+  - title: Deployments, deployment status
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#deployment-status
+  - title: Node Status
+    url: https://kubernetes.io/docs/reference/node/node-status/
+  - title: kubectl wait
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/
+  - title: kubectl events
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_events/
+  - title: kube-apiserver flags (event-ttl)
+    url: https://kubernetes.io/docs/reference/command-line-tools-reference/kube-apiserver/
 ---
 
-Coming soon: a lesson on status and conditions.
+`spec` is what you asked for. `status` is the cluster's answer: what the controller responsible for the object last saw. When something is wrong, status is where you look first, and **conditions** are the part of status that every kind shares.
+
+## What a status holds
+
+Each kind has its own status fields, because each kind has different things to report:
+
+| Kind | Some of its status fields |
+|---|---|
+| Deployment | `observedGeneration`, `replicas`, `readyReplicas`, `availableReplicas`, `conditions` |
+| Pod | `phase`, `podIP`, `containerStatuses`, `conditions` |
+| Node | `capacity`, `allocatable`, `addresses`, `nodeInfo`, `conditions` |
+
+Status is written by controllers, not by you, and it's always a recent observation rather than a guarantee. The cluster is changing all the time, and the status is the latest report.
+
+All three have a `conditions` list, and so do Jobs, Services, PersistentVolumeClaims and most custom resources. That's no accident. Conditions are a standard shape that any tool can read without knowing what a Deployment or a Node is: `kubectl wait`, dashboards, alerting rules and other controllers all understand them.
+
+## Anatomy of a condition
+
+A condition is a small, named verdict about one aspect of an object:
+
+```yaml
+status:
+  observedGeneration: 2
+  conditions:
+    - type: Available
+      status: "True"
+      reason: MinimumReplicasAvailable
+      message: Deployment has minimum availability.
+      lastTransitionTime: "2026-12-21T09:14:09Z"
+    - type: Progressing
+      status: "False"
+      reason: ProgressDeadlineExceeded
+      message: ReplicaSet "web-9c2e" has timed out progressing.
+      lastTransitionTime: "2026-12-21T09:30:05Z"
+```
+
+| Field | Meaning |
+|---|---|
+| `type` | What the condition is about, in CamelCase: `Ready`, `Available`, `Progressing` |
+| `status` | `True`, `False` or `Unknown`, always as a string |
+| `reason` | A one-word CamelCase cause, stable enough to match on in scripts |
+| `message` | A sentence for humans, with the specifics |
+| `lastTransitionTime` | When `status` last changed between True, False and Unknown |
+| `observedGeneration` | Newer types only: the generation this condition was computed from |
+
+The list works like a map keyed by `type`: an object has at most one condition of each type. Some older types carry extra timestamps, such as `lastProbeTime` on pods and `lastUpdateTime` on Deployments.
+
+## Reading conditions
+
+<Figure title="Conditions over time" caption="Step through each scenario. Watch generation against observedGeneration, which conditions change, and when lastTransitionTime moves and when it doesn't.">
+  <ConditionsTimeline />
+</Figure>
+
+The figure shows the habits that make conditions trustworthy. Read them in this order.
+
+**1. Check that the status is current.** Compare `metadata.generation` with `status.observedGeneration`. Right after you change the spec, the conditions still describe the *old* spec. A Deployment can report a successful rollout for a few moments after you started a new one, because the controller hasn't looked yet. `kubectl rollout status` waits for exactly this, which is why it can start with `Waiting for deployment spec update to be observed...`.
+
+**2. Find the summary condition.** Most kinds have one condition that sums up the others: `Ready` for pods and nodes, `Available` for Deployments, `Complete` or `Failed` for Jobs. Start there, and read the rest only when it isn't what you expect.
+
+**3. Treat Unknown and missing alike.** `Unknown` means the controller can't tell, for example a Node whose kubelet has stopped reporting. A condition that isn't there at all means the same thing: nobody has decided yet.
+
+**4. Know each condition's polarity.** For most types, True is good. Some are named for the problem, so True is bad: a Deployment's `ReplicaFailure`, or a Node's `MemoryPressure`, `DiskPressure` and `PIDPressure`. Read the type before you judge the status.
+
+**5. Match on reason, read the message.** Scripts and alerts should compare `reason`, which is meant to stay stable. `message` is for you and can change wording between versions.
+
+**6. Use lastTransitionTime for how long.** It only moves when the status flips. In the rollout scenario, Progressing stays `True` while its reason changes three times, and its lastTransitionTime never moves. If a pod has been `Ready=False` since 09:14, it has been unready for that long, however many times it was checked in between.
+
+## Phases are not conditions
+
+Pods also have a `phase`: Pending, Running, Succeeded, Failed or Unknown. It's a coarse summary of where the pod is in its life, and it's easy to over-trust. A pod whose readiness probe is failing is still `Running`. Only its `Ready` condition says it's out of rotation.
+
+| Pod condition | True means |
+|---|---|
+| `PodScheduled` | The pod has been assigned to a node |
+| `Initialized` | All init containers finished successfully |
+| `PodReadyToStartContainers` | The sandbox and network are set up, so containers can start |
+| `ContainersReady` | Every container in the pod is ready |
+| `Ready` | The pod can serve requests and is added to its Services' endpoints |
+
+The API conventions now call phases a deprecated pattern: a single enum can't describe several things at once, and adding a value breaks clients. New types use conditions only. The pod's phases are covered in <Term to="kubernetes/pods">Pods</Term>.
+
+## Conditions from the command line
+
+`kubectl describe` prints conditions as a table near the bottom, followed by recent events:
+
+```sh
+kubectl describe deployment web
+```
+
+```text
+Conditions:
+  Type           Status  Reason
+  ----           ------  ------
+  Available      True    MinimumReplicasAvailable
+  Progressing    False   ProgressDeadlineExceeded
+```
+
+To use a condition in a script, pull it out with JSONPath or block until it holds:
+
+```sh
+# Print one condition's status
+kubectl get deployment web \
+  -o jsonpath='{.status.conditions[?(@.type=="Available")].status}'
+
+# Wait for it, and fail after two minutes
+kubectl wait deployment/web --for=condition=Available --timeout=2m
+
+# For rollouts, this checks observedGeneration for you and exits non-zero on a stalled rollout
+kubectl rollout status deployment/web
+```
+
+**Events** are the other half of the story. Conditions tell you the current state. Events are a log of what happened on the way: `Scheduled`, `Pulling`, `BackOff`, `FailedCreate`. They're objects too, and the API server keeps them for one hour by default, so read them early:
+
+```sh
+kubectl events --for deployment/web
+```
+
+## Writing good conditions
+
+If you write a controller, for example for a <Term to="kubernetes/custom-resources">custom resource</Term>, follow the conventions so every tool can read your conditions:
+
+- Name types for an observed state, as an adjective or past-tense verb: `Ready`, `Succeeded`, `Degraded`. Not an action in progress like `Deploying`.
+- Set your conditions the first time you see an object, even as `Unknown`, so watchers know you're working on it.
+- Give every condition a CamelCase `reason`. Put the details in `message`.
+- Only move `lastTransitionTime` when `status` changes, and set `observedGeneration` to the generation you acted on.
+- Provide one summary condition, usually `Ready`, so simple clients need to check only that.
+
+## Key takeaways
+
+- Status is the controller's latest observation. Conditions are the part every kind shares.
+- Each condition has a type, a True/False/Unknown status, a reason for machines and a message for humans.
+- Check observedGeneration first. Until it matches generation, the conditions describe an older spec.
+- Know the polarity: `Ready=True` is good, `ReplicaFailure=True` is bad. A missing condition means Unknown.
+- A pod's phase can say Running while its Ready condition says it isn't serving.

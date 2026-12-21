@@ -1,11 +1,189 @@
 ---
 title: Custom resources
-summary: Teach the API new kinds with CRDs, and run controllers that act on them.
+summary: Teach the API new kinds with CustomResourceDefinitions, and run controllers that bring them to life.
 kind: topic
 icon: puzzle
 group: api
 builds_on: [objects]
 position: [-240, 560]
+sources:
+  - title: Custom Resources
+    url: https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/
+  - title: Extend the Kubernetes API with CustomResourceDefinitions
+    url: https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/
+  - title: Versions in CustomResourceDefinitions
+    url: https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/
+  - title: Operator pattern
+    url: https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
+  - title: Controllers
+    url: https://kubernetes.io/docs/concepts/architecture/controller/
+  - title: Finalizers
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
 ---
 
-Coming soon: a lesson on custom resources.
+Kubernetes ships with Pods, Deployments, Services and a few dozen other kinds. That list isn't fixed. A **custom resource** adds a new kind to your cluster's API, and from then on it behaves like a built-in one: you can `kubectl get` it, apply it from YAML, label it, watch it and control who may edit it.
+
+Much of the ecosystem is built this way. Install a certificate manager and your cluster learns a `Certificate` kind. Install a database operator and it learns `PostgresCluster`. Even parts of Kubernetes itself now ship as custom resources.
+
+There are two halves to it. A **CustomResourceDefinition** (CRD) teaches the API server the new kind, so it can store and serve those objects. A **controller** watches them and makes something happen. You need both: without the controller, a custom resource is just data.
+
+## A CRD teaches the API a new kind
+
+A CRD is itself an object. Here is a minimal one that adds a `CronTab` kind:
+
+```yaml
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: crontabs.stable.example.com   # must be <plural>.<group>
+spec:
+  group: stable.example.com
+  scope: Namespaced                   # or Cluster
+  names:
+    plural: crontabs                  # used in URLs and kubectl
+    singular: crontab
+    kind: CronTab                     # used in manifests
+    shortNames: [ct]
+  versions:
+    - name: v1
+      served: true                    # this version is available over the API
+      storage: true                   # objects are stored in this version
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                cronSpec: { type: string }
+                image: { type: string }
+                replicas: { type: integer }
+```
+
+Apply it, and the API server starts serving a new path, `/apis/stable.example.com/v1/namespaces/*/crontabs`. You can now create objects of that kind:
+
+```yaml
+apiVersion: stable.example.com/v1
+kind: CronTab
+metadata:
+  name: nightly-report
+spec:
+  cronSpec: "0 3 * * *"
+  image: report:2.4
+  replicas: 2
+```
+
+You wrote no server code. The API server stores the objects in etcd like any other and gives them everything built-in kinds get: create, read, update, delete and watch over HTTP; authentication and RBAC; labels, annotations and owner references; finalizers; and full support in `kubectl` and any client library.
+
+<Figure title="CRD playground" caption="Send a CronTab before and after installing the CRD. Then try the invalid ones and read what the API server says. Deleting the CRD takes every CronTab with it.">
+  <CrdPlayground />
+</Figure>
+
+## The schema is the contract
+
+The `openAPIV3Schema` describes every field your kind accepts, and the API server enforces it on every create and update. Anything that doesn't fit is rejected before it's stored, so controllers never see malformed objects. The schema can say a lot:
+
+```yaml
+properties:
+  spec:
+    type: object
+    required: [cronSpec, image]
+    properties:
+      cronSpec:
+        type: string
+        pattern: '^(\d+|\*)(/\d+)?(\s+(\d+|\*)(/\d+)?){4}$'
+      image:
+        type: string
+      replicas:
+        type: integer
+        minimum: 1
+        maximum: 10
+        default: 1                     # filled in when left out
+```
+
+For rules that involve more than one field, a CRD can carry validation expressions written in CEL, the Common Expression Language:
+
+```yaml
+spec:
+  type: object
+  x-kubernetes-validations:
+    - rule: "self.minReplicas <= self.replicas"
+      message: "replicas should be greater than or equal to minReplicas."
+```
+
+Fields the schema doesn't mention are **pruned**: the API server drops them instead of storing them. `kubectl` goes one step further and asks the server for strict validation by default, so a misspelled field is reported as an error rather than silently thrown away. A schema can opt a subtree out of pruning with `x-kubernetes-preserve-unknown-fields: true`, for fields that hold free-form data.
+
+## Making it feel native
+
+A few more parts of the CRD make a custom kind work like the built-in ones.
+
+**The status subresource.** Add `subresources: { status: {} }` and the kind gets the same spec/status split as a Deployment. Writes to the object ignore `status`, writes to `/status` ignore everything else, and `metadata.generation` goes up only when the spec changes. Without it, every status update your controller makes would bump the generation too, and RBAC couldn't let users edit spec while only the controller writes status.
+
+**The scale subresource** maps `kubectl scale` and autoscalers onto your replica field.
+
+**Printer columns** decide what `kubectl get` shows:
+
+```yaml
+additionalPrinterColumns:
+  - name: Schedule
+    type: string
+    jsonPath: .spec.cronSpec
+  - name: Ready
+    type: string
+    jsonPath: .status.conditions[?(@.type=="Ready")].status
+  - name: Age
+    type: date
+    jsonPath: .metadata.creationTimestamp
+```
+
+**Short names and categories** let people type `kubectl get ct`, or include your kind in `kubectl get all`.
+
+## A custom resource is just data
+
+Create a CronTab and nothing runs. No pod starts at 3 a.m. The API server has stored a record of intent, and nothing is acting on it yet. The part that acts is a **custom controller**: a program that watches your kind and reconciles the world toward each object's spec, exactly like the built-in controllers in <Term to="kubernetes/objects">Kubernetes objects</Term>.
+
+A custom resource together with its controller is the **operator pattern**. The name comes from the idea of capturing what a human operator knows about running a particular system, such as how to deploy a database, back it up, upgrade it and recover it, in code that runs inside the cluster. You install an operator by applying its CRDs and running its controller, usually as a Deployment. From then on you manage the system by editing objects:
+
+```yaml
+apiVersion: example.com/v1
+kind: Database
+metadata:
+  name: orders
+spec:
+  version: 16
+  replicas: 3
+  storage: 20Gi
+```
+
+<Figure title="An operator at work" caption="Apply the Database and watch the operator build what it needs. Upgrade it, delete the Service it owns, stop the operator, or delete the Database and follow its finalizer.">
+  <OperatorDemo />
+</Figure>
+
+Everything in that figure comes from pieces you've already met:
+
+- The controller **watches** Database objects, and the objects it creates, through the API.
+- It sets **ownerReferences** on the Secret, Service and StatefulSet it creates. That lets it notice when one goes missing, and lets the garbage collector clean them all up when the Database is deleted.
+- It adds a **finalizer** to each Database, so it gets a chance to take a final backup before the object disappears. If the operator isn't running, the Database stays in Terminating until it is.
+- It reports progress in **status**: `observedGeneration` and a `Ready` condition, following the conventions in <Term to="kubernetes/conditions">Status and conditions</Term>.
+
+Operators are written in any language that can talk to the API. Most are written in Go with frameworks such as kubebuilder or the Operator SDK, which generate the CRD from Go types and handle watching, caching and retries for you.
+
+## Versions and deletion
+
+APIs change, so a CRD can serve several versions at once, such as `v1beta1` and `v1`. Exactly one is the **storage version**, which objects are saved in. When the versions differ in shape, a conversion webhook translates between them, and clients can keep using whichever version they know.
+
+Be careful deleting a CRD. When a CRD goes, the API server removes its endpoint and **deletes every object of that kind** in the cluster. Uninstalling an operator by deleting its CRDs deletes all the databases, certificates or whatever else those objects described.
+
+## When to use a custom resource
+
+A custom resource is a good fit when you want Kubernetes-style management for something: declared with YAML, handled by `kubectl`, watched by automation, with spec, status and metadata. The docs suggest a ConfigMap instead when a program running in a pod just needs its config file, especially if that file already has a well-known format, such as `nginx.conf`.
+
+Custom resources suit declarative, slow-changing state: small objects that describe what should exist. They're a poor fit for large data, high write rates, or request/response operations. Those belong in a regular service. For APIs that need custom storage or extra operations beyond create, read, update and delete, Kubernetes also supports API aggregation, where your own API server sits behind the main one. CRDs need no extra server, so most projects start there.
+
+## Key takeaways
+
+- A CRD adds a kind to the API. Its objects get storage, CRUD and watch, RBAC, metadata and kubectl support for free.
+- The schema validates every write. Unknown fields are pruned, and kubectl reports them as errors by default.
+- Enable the status subresource so users own spec and your controller owns status.
+- A custom resource does nothing alone. A controller watching it, often called an operator, does the work.
+- Deleting a CRD deletes every object of that kind.
