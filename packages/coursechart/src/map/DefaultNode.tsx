@@ -9,12 +9,13 @@ const shapes: Record<TopicKind, string> = {
 
 /**
  * The default node: a glowing shape for its kind with the topic's icon. Finished topics fill in,
- * next steps pulse, and further ones rest dimmer until hovered.
+ * next steps pulse, and further ones rest dimmer until hovered. A topic linked from another chapter
+ * gets a dashed ring and the name of the chapter it lives in, and a route step gets its number.
  */
-export function DefaultNode({ topic, state, selected }: NodeProps) {
+export function DefaultNode({ topic, state, selected, link }: NodeProps) {
   const shape = shapes[topic.kind]
   return (
-    <div className={`cc-node cc-node--${topic.kind} cc-node--${state}${topic.optional ? ' cc-node--optional' : ''}${selected ? ' cc-node--selected' : ''}`}>
+    <div className={`cc-node cc-node--${topic.kind} cc-node--${state}${topic.optional ? ' cc-node--optional' : ''}${selected ? ' cc-node--selected' : ''}${link ? ' cc-node--link' : ''}${link?.step ? ' cc-node--step' : ''}`}>
       <div className="cc-node-core">
         <svg className="cc-node-shape" viewBox="0 0 100 100" aria-hidden>
           <path className="cc-node-pulse" d={shape} />
@@ -28,10 +29,15 @@ export function DefaultNode({ topic, state, selected }: NodeProps) {
             {state === 'completed' ? '✓' : state === 'next' ? '◆' : '◇'}
           </span>
         )}
+        {link?.step && (
+          <span className="cc-node-step" aria-hidden>
+            {link.step}
+          </span>
+        )}
       </div>
       <div className="cc-node-label">
-        <span>{topic.title}</span>
-        {topic.optional && <small>Optional</small>}
+        <span>{link?.label ?? topic.title}</span>
+        {link ? <small className="cc-node-home">{link.label ? topic.title : `${link.home} ↗`}</small> : topic.optional && <small>Optional</small>}
       </div>
     </div>
   )

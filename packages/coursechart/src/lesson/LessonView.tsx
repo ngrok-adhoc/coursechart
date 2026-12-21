@@ -2,13 +2,16 @@ import { animate, motion, useScroll, useSpring } from 'motion/react'
 import type { MDXContent } from 'mdx/types'
 import { useEffect, useRef, useState } from 'react'
 import { useCoursechart } from '../context'
-import type { MDXComponents, Topic } from '../types'
+import { homeName, homeOf } from '../chapters'
+import type { Chapter, MDXComponents, Topic } from '../types'
 import { CodeBlock } from './CodeBlock'
 import { Figure } from './Figure'
 import { Term } from './Term'
 
 interface LessonViewProps {
   topic: Topic
+  /** The chapter on screen. When it is a route through this topic, the lesson ends with a Next step button. */
+  chapter: Chapter
   components?: MDXComponents
   /** Marks a topic complete, or back to not complete: this one, or one it builds on that the learner already knows. */
   onToggleComplete: (id: string) => void
@@ -28,7 +31,7 @@ const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, '')
  * Short lessons stay a compact card; long ones widen into a reading view with a section rail,
  * reading progress and sources.
  */
-export function LessonView({ topic, components, onToggleComplete, onClose }: LessonViewProps) {
+export function LessonView({ topic, chapter, components, onToggleComplete, onClose }: LessonViewProps) {
   const { course, stateOf, topic: find, go } = useCoursechart()
   const [Content, setContent] = useState<MDXContent | null>(null)
   const state = stateOf(topic)
@@ -83,6 +86,12 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
   const foundations = topic.buildsOn.map((id) => find(id)!)
   const related = topic.related.map((id) => find(id)!)
   const next = space.topics.filter((t) => t.buildsOn.includes(topic.id))
+  // Topics from other chapters or spaces say where they live, the way FTB Quests brackets a dependency's chapter.
+  const home = (t: Topic) =>
+    t.space !== topic.space || t.chapter !== topic.chapter ? <small className="cc-home">{homeName(course, t, space)}</small> : null
+  const step = chapter.route ? chapter.links.findIndex((l) => l.topic === topic.id) : -1
+  const nextLink = step >= 0 ? chapter.links[step + 1] : undefined
+  const nextStep = nextLink && find(nextLink.topic)!
 
   const sources = topic.sources.length > 0 && (
     <section className="cc-sources" aria-labelledby={`${topic.id}-sources`}>
@@ -134,7 +143,12 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
         <div ref={scroller} className="cc-card-scroll">
           <header className="cc-card-header">
             <div className="cc-eyebrow">
-              {space.title}
+              {space.chapters.length > 1 ? `${space.title} · ${homeOf(course, topic).title}` : space.title}
+              {step >= 0 && (
+                <span className="cc-chip">
+                  {chapter.title} · step {step + 1} of {chapter.links.length}
+                </span>
+              )}
               {topic.optional && <span className="cc-chip">Optional</span>}
               {state !== 'further' && <span className={`cc-chip cc-chip--${state}`}>{state === 'completed' ? 'Finished' : 'Up next'}</span>}
             </div>
@@ -155,6 +169,7 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
                   <span key={t.id} className={`cc-foundation${known ? ' is-known' : ''}`}>
                     <button type="button" className="cc-foundation-go" onClick={() => go(t.id)}>
                       {t.title}
+                      {home(t)}
                     </button>
                     <button type="button" className="cc-foundation-known" aria-pressed={known} onClick={() => onToggleComplete(t.id)}>
                       {known ? '✓ Known' : 'I know this'}
@@ -170,6 +185,7 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
               {related.map((t) => (
                 <button key={t.id} type="button" className="cc-link" onClick={() => go(t.id)}>
                   {t.title}
+                  {home(t)}
                   {stateOf(t) === 'completed' && <small>✓</small>}
                 </button>
               ))}
@@ -208,10 +224,20 @@ export function LessonView({ topic, components, onToggleComplete, onClose }: Les
             {next.map((t) => (
               <button key={t.id} type="button" className="cc-link" onClick={() => go(t.id)}>
                 {t.title}
+                {home(t)}
                 {t.optional && <small>optional</small>}
               </button>
             ))}
           </div>
+          {nextStep && (
+            <button
+              type="button"
+              className="cc-next-step"
+              onClick={() => go(nextStep.space === space.id ? `${space.id}/${chapter.id}/${nextStep.id.split('/')[1]}` : nextStep.id)}
+            >
+              Next step: {nextLink.label ?? nextStep.title} →
+            </button>
+          )}
           <button type="button" className={`cc-complete${state === 'completed' ? ' is-done' : ''}`} onClick={() => onToggleComplete(topic.id)}>
             {state === 'completed' ? 'Completed ✓' : 'Mark complete'}
           </button>

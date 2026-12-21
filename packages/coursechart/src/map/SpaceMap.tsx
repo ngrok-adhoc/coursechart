@@ -1,7 +1,8 @@
 import { animate, motion, useTransform } from 'motion/react'
 import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentType, type CSSProperties, type PointerEvent } from 'react'
 import { useCoursechart } from '../context'
-import type { Camera, NodeProps, Space, Topic } from '../types'
+import type { ChapterMap } from '../chapters'
+import type { Camera, Chapter, NodeProps, Space, Topic } from '../types'
 import { COMPACT } from '../compact'
 import { boundsOf, GroupOutlines, GroupTabs, outlinesOf } from './GroupLayer'
 
@@ -10,46 +11,47 @@ const MAX_ZOOM = 2
 
 interface SpaceMapProps {
   space: Space
+  chapter: Chapter
+  /** What the chapter's map draws, from mapOf. */
+  map: ChapterMap
   camera: Camera
   node: ComponentType<NodeProps>
   selected?: Topic
 }
 
-/** One space's map: pannable, zoomable, with nodes in HTML and edges in SVG. */
-export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps) {
+/** One chapter's map: pannable, zoomable, with nodes in HTML and edges in SVG. */
+export function SpaceMap({ space, chapter, map, camera, node: Node, selected }: SpaceMapProps) {
   const { go, stateOf } = useCoursechart()
   const viewport = useRef<HTMLDivElement>(null)
 
-  const outlines = useMemo(() => outlinesOf(space), [space])
-  // Where the map rests: centred on its topics at full size, or on phones zoomed out to fit the whole map below the chapters button.
+  const outlines = useMemo(() => outlinesOf(map), [map])
+  // Where the map rests: the whole chapter fitted into the screen around the chapters sidebar and the hint bar, at most at full size.
   const home = useRef({ x: 0, y: 0, zoom: 1 })
   const findHome = () => {
-    const xs = space.topics.map((t) => t.position.x)
-    const ys = space.topics.map((t) => t.position.y)
-    home.current = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2, zoom: 1 }
-    if (matchMedia(COMPACT).matches) {
-      const [top, side, bottom] = [72, 16, 16]
-      // Labels grow as the map zooms out, so fit at full size, then refit at the zoom that gives until it settles.
-      let zoom = 1
-      let b = boundsOf(space, outlines, zoom)
-      for (let pass = 0; pass < 3; pass++) {
-        zoom = Math.min(1, (camera.width.get() - 2 * side) / (b.x1 - b.x0), (camera.height.get() - top - bottom) / (b.y1 - b.y0))
-        b = boundsOf(space, outlines, zoom)
-      }
-      home.current = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 - (top - bottom) / 2 / zoom, zoom }
+    const compact = matchMedia(COMPACT).matches
+    // On phones the chapters button sits above the map; elsewhere the sidebar covers the left edge.
+    const sidebar = viewport.current?.closest('.cc-root')?.querySelector('.cc-sidebar')?.getBoundingClientRect()
+    const [top, right, bottom, left] = compact ? [72, 16, 16, 16] : [32, 32, 72, (sidebar?.right ?? 0) + 24]
+    // Labels grow as the map zooms out, so fit at full size, then refit at the zoom that gives until it settles.
+    let zoom = 1
+    let b = boundsOf(map, outlines, zoom)
+    for (let pass = 0; pass < 3; pass++) {
+      zoom = Math.min(1, (camera.width.get() - left - right) / (b.x1 - b.x0), (camera.height.get() - top - bottom) / (b.y1 - b.y0))
+      b = boundsOf(map, outlines, zoom)
     }
+    home.current = { x: (b.x0 + b.x1) / 2 - (left - right) / 2 / zoom, y: (b.y0 + b.y1) / 2 - (top - bottom) / 2 / zoom, zoom }
     return home.current
   }
   const minZoom = () => Math.min(MIN_ZOOM, home.current.zoom)
 
-  // Start each space at home, or on the topic the URL opened.
+  // Start each chapter at home, or on the topic the URL opened.
   useLayoutEffect(() => {
     const { x, y, zoom } = findHome()
     camera.x.set(selected ? selected.position.x : x)
     camera.y.set(selected ? selected.position.y : y)
     camera.zoom.set(zoom)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [space])
+  }, [map])
 
   // Dive into the selected topic so its lesson opens out of the node, and pull back on close.
   const dived = useRef(false)
@@ -87,7 +89,7 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
       offHeight()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [space, camera])
+  }, [map, camera])
 
   // Zoom by `factor` around a point on screen, keeping the map under it in place.
   const zoomAt = (factor: number, clientX: number, clientY: number) => {
@@ -125,8 +127,36 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
   }
   const tx = useTransform(() => camera.width.get() / 2 - camera.x.get() * camera.zoom.get())
   const ty = useTransform(() => camera.height.get() / 2 - camera.y.get() * camera.zoom.get())
-  const byId = new Map(space.topics.map((t) => [t.id, t]))
-  const groupColor = new Map(space.groups.map((g) => [g.id, g.color]))
+  const byId = new Map(map.topics.map((t) => [t.id, t]))
+  const groupColor = new Map(map.groups.map((g) => [g.id, g.color]))
+  // On a route, a step opens over the route so its lesson can offer the next step. Other links jump to where the topic lives.
+  const open = (topic: Topic) => go(map.route && map.links.has(topic.id) && topic.space === space.id ? `${space.id}/${chapter.id}/${topic.id.split('/')[1]}` : topic.id)
+  // Edges join topics that are both on this map. A route joins its steps in order instead.
+  const edges = map.route
+    ? chapter.links.slice(1).map((link, i) => {
+        const from = byId.get(chapter.links[i].topic)!
+        const to = byId.get(link.topic)!
+        const lit = stateOf(from) === 'completed'
+        return <Edge key={`${from.id}>${to.id}`} from={from} to={to} route lit={lit} far={false} delay={0.2 + i * 0.12} />
+      })
+    : map.topics.flatMap((topic, i) => [
+        ...topic.buildsOn
+          .filter((id) => byId.has(id))
+          .map((id) => {
+            const from = byId.get(id)!
+            const lit = stateOf(from) === 'completed'
+            return <Edge key={`${id}>${topic.id}`} from={from} to={topic} lit={lit} far={!lit && stateOf(topic) === 'further'} delay={0.2 + i * 0.12} />
+          }),
+        // Related goes both ways, so draw each pair once.
+        ...topic.related
+          .filter((id) => id < topic.id && byId.has(id))
+          .map((id) => {
+            const other = byId.get(id)!
+            const lit = stateOf(other) === 'completed' || stateOf(topic) === 'completed'
+            const far = stateOf(other) === 'further' && stateOf(topic) === 'further'
+            return <Edge key={`${id}~${topic.id}`} from={other} to={topic} related lit={lit} far={far} delay={0.2 + i * 0.12} />
+          }),
+      ])
 
   return (
     <motion.div
@@ -176,39 +206,31 @@ export function SpaceMap({ space, camera, node: Node, selected }: SpaceMapProps)
               <path d="M3 1.5L8.5 6L3 10.5" />
             </marker>
           </defs>
-          {space.topics.flatMap((topic, i) => [
-            ...topic.buildsOn.map((id) => {
-              const from = byId.get(id)!
-              const lit = stateOf(from) === 'completed'
-              return <Edge key={`${id}>${topic.id}`} from={from} to={topic} lit={lit} far={!lit && stateOf(topic) === 'further'} delay={0.2 + i * 0.12} />
-            }),
-            // Related goes both ways, so draw each pair once.
-            ...topic.related
-              .filter((id) => id < topic.id)
-              .map((id) => {
-                const other = byId.get(id)!
-                const lit = stateOf(other) === 'completed' || stateOf(topic) === 'completed'
-                const far = stateOf(other) === 'further' && stateOf(topic) === 'further'
-                return <Edge key={`${id}~${topic.id}`} from={other} to={topic} related lit={lit} far={far} delay={0.2 + i * 0.12} />
-              }),
-          ])}
+          {edges}
         </svg>
         <GroupTabs outlines={outlines} />
-        {space.topics.map((topic, i) => (
+        {map.topics.map((topic, i) => (
           <motion.button
             key={topic.id}
             type="button"
-            className="cc-node-anchor"
+            className={`cc-node-anchor${map.links.has(topic.id) ? ' is-link' : ''}`}
             // A topic in a coloured group takes the group's colour.
             style={{ left: topic.position.x, top: topic.position.y, x: '-50%', y: '-50%', ...(topic.group && groupColor.get(topic.group) ? ({ '--cc-accent': groupColor.get(topic.group) } as CSSProperties) : {}) }}
             initial={{ opacity: 0, scale: 0.3 }}
             animate={{ opacity: 1, scale: 1, transition: { delay: 0.25 + i * 0.1, type: 'spring', stiffness: 220, damping: 18 } }}
             whileHover={{ scale: 1.08 }}
             whileTap={{ scale: 0.96 }}
-            aria-label={[topic.title, { completed: 'finished', next: 'up next', further: 'further out' }[stateOf(topic)], topic.optional && 'optional'].filter(Boolean).join(', ')}
-            onClick={() => go(topic.id)}
+            aria-label={[
+              map.links.get(topic.id)?.label ?? topic.title,
+              map.links.has(topic.id) && `in ${map.links.get(topic.id)!.home}`,
+              { completed: 'finished', next: 'up next', further: 'further out' }[stateOf(topic)],
+              topic.optional && 'optional',
+            ]
+              .filter(Boolean)
+              .join(', ')}
+            onClick={() => open(topic)}
           >
-            <Node topic={topic} state={stateOf(topic)} selected={selected?.id === topic.id} />
+            <Node topic={topic} state={stateOf(topic)} selected={selected?.id === topic.id} link={map.links.get(topic.id)} />
           </motion.button>
         ))}
       </motion.div>
@@ -221,17 +243,19 @@ interface EdgeProps {
   to: Topic
   /** Undirected and dotted, instead of a builds-on arrow from `from` to `to`. */
   related?: boolean
+  /** A step of a route, drawn as a wide dotted trail. */
+  route?: boolean
   lit: boolean
   far: boolean
   delay: number
 }
 
-function Edge({ from, to, related, lit, far, delay }: EdgeProps) {
+function Edge({ from, to, related, route, lit, far, delay }: EdgeProps) {
   const { x: x1, y: y1 } = from.position
   const { x: x2, y: y2 } = to.position
   // A straight line, with a point at its middle so the arrow marker can sit there.
   const d = `M ${x1} ${y1} L ${(x1 + x2) / 2} ${(y1 + y2) / 2} L ${x2} ${y2}`
-  const className = `cc-edge${related ? ' cc-edge--related' : ''}${lit ? ' cc-edge--lit' : ''}${far ? ' cc-edge--far' : ''}${to.optional ? ' cc-edge--optional' : ''}`
+  const className = `cc-edge${related ? ' cc-edge--related' : ''}${lit ? ' cc-edge--lit' : ''}${far ? ' cc-edge--far' : ''}${to.optional ? ' cc-edge--optional' : ''}${route ? ' cc-edge--route' : ''}`
   if (related) {
     return (
       <g className={className}>
