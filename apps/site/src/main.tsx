@@ -35,6 +35,7 @@ import * as ops from './components/ops'
 import * as spinup from './components/spinup'
 import * as resources from './components/resources'
 import * as traffic from './components/traffic'
+import * as storage from './components/storage'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -70,6 +71,7 @@ createRoot(document.getElementById('root')!).render(
         ...spinup,
         ...resources,
         ...traffic,
+        ...storage,
       }}
       storageKey="coursechart-site:progress"
     />

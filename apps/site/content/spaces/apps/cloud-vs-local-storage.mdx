@@ -7,6 +7,124 @@ group: storage
 builds_on: [persistent-volumes]
 related: [storage-classes]
 position: [480, 1120]
+sources:
+  - title: Volume types, local
+    url: https://kubernetes.io/docs/reference/storage/volume-types/#local
+  - title: Storage Classes, local
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/#local
+  - title: Persistent Volumes, node affinity
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#node-affinity
+  - title: Node-specific Volume Limits
+    url: https://kubernetes.io/docs/concepts/storage/storage-limits/
+  - title: Node Shutdowns
+    url: https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/
+  - title: Amazon EBS volumes
+    url: https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volumes.html
+  - title: GKE regional persistent disks
+    url: https://docs.cloud.google.com/kubernetes-engine/docs/how-to/persistent-volumes/regional-pd
+  - title: Local volume static provisioner
+    url: https://github.com/kubernetes-sigs/sig-storage-local-static-provisioner
 ---
 
-Coming soon: a lesson on cloud vs local storage.
+Every <Term to="apps/persistent-volumes">PersistentVolume</Term> is backed by real storage somewhere, and *where* decides what happens when things break. There are two broad answers:
+
+- **Network-attached storage** lives outside the machine: a cloud block disk like EBS or a Persistent Disk, or a file share like NFS, EFS or Filestore. A pod can lose its node and pick up its data on another one.
+- **Node-local storage** is a disk inside the machine: the NVMe drive in a bare-metal server, or a cloud instance's local SSD. It's faster and cheaper, and it shares the node's fate.
+
+Neither is better. They trade the same things against each other: how far data can follow a pod, how much a failure takes with it, and how fast each read and write is.
+
+| | Zonal cloud disk | Regional disk | File share | Local disk |
+|---|---|---|---|---|
+| Examples | EBS, Persistent Disk, Azure Disk | Regional PD, multi-AZ EBS | NFS, EFS, Filestore, Azure Files | Local NVMe, instance store |
+| Survives losing its node | Yes | Yes | Yes | No |
+| Survives losing its zone | No | Yes | Usually, if the service spans zones | No |
+| Pod can move to | Nodes in the same zone | Nodes in either of its two zones | Any node | Only that node |
+| Access modes | RWO, RWOP | RWO, RWOP | RWO, ROX, RWX, RWOP | RWO |
+| Latency | Network round trip | Slightly more: each write goes to two zones | Highest | Lowest |
+
+## Where a pod may go
+
+Kubernetes learns where a volume can be reached from the PV's `nodeAffinity`. A provisioner fills it in: a zonal disk says "nodes in zone `us-east-1a`", a local volume says "node `worker-7`". The scheduler only places pods on nodes that match, so the volume quietly decides where its pods may run, just like the <Term to="kubernetes/node-selection">node selection</Term> rules you write yourself.
+
+That's harmless while everything is healthy and decisive when something fails. Pick a kind of storage, then take down a node or a whole zone.
+
+<Figure title="When a node or a zone fails" caption="db runs on node-1. Choose the storage behind it and a failure, and see where the pod can go and whether its data comes along.">
+  <StorageFailover />
+</Figure>
+
+When no reachable node is left, the scheduler explains in the pod's events:
+
+```text
+0/3 nodes are available: 2 node(s) had untolerated taint {node.kubernetes.io/unreachable: },
+1 node(s) had volume node affinity conflict.
+```
+
+*Volume node affinity conflict* means "the node is fine, but this pod's volume can't reach it". It's the message to recognise from <Term to="kubernetes/zones">multi-zone clusters</Term> too: a pod whose disk sits in one zone can't follow it into another.
+
+## Network-attached disks
+
+A cloud block disk is the default in managed clusters, because its default StorageClass makes one per claim. The provider replicates it inside its zone, so a dead disk drive or server loses no data. A disk is attached to one machine at a time and lives in a single zone: it can only be attached to instances in that same zone. When a pod moves between nodes in that zone, the disk is detached and reattached, as <Term to="apps/persistent-volumes">Persistent volumes</Term> shows step by step.
+
+Three practical limits come with it:
+
+- Zones. A disk never moves zones by itself. Use `WaitForFirstConsumer` in the <Term to="apps/storage-classes">StorageClass</Term> so disks are created where their pods are scheduled, and expect a zone outage to stop the pods that use that zone's disks.
+- Attach limits. Each machine type can only attach so many disks. The node reports its CSI limit, the scheduler counts against it, and a node that is out of slots gets no more pods with disks even if it has CPU and memory to spare.
+- Dead nodes. A node that dies without unmounting can't tell anyone the disk is free. Kubernetes waits, and force-detaches only once the pod's deletion has been stuck for 6 minutes on an unhealthy node.
+
+**Regional disks** replicate every write to two zones before acknowledging it. If one zone fails, the disk attaches in the other. You pay for the second copy, and writes wait for both.
+
+**File shares** skip attaching altogether: every node mounts the share over the network, so a pod can run anywhere the network reaches, and many pods can write at once. They are slower than block disks for databases, and file locking over the network is something to test, not assume.
+
+## Local disks
+
+A `local` PersistentVolume exposes a disk, partition or directory on one node, with a `nodeAffinity` that pins it there:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: worker-7-nvme0
+spec:
+  capacity:
+    storage: 800Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: local-nvme
+  local:
+    path: /mnt/disks/nvme0
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values: ["worker-7"]
+```
+
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-nvme
+provisioner: kubernetes.io/no-provisioner
+volumeBindingMode: WaitForFirstConsumer
+```
+
+Kubernetes can't provision local volumes on demand. Someone creates the PVs, by hand or with the local static provisioner, which runs on each node, finds the disks mounted under a directory and publishes a PV for each. The class has no provisioner and exists only to set `WaitForFirstConsumer`: that way the scheduler chooses a node that suits the whole pod, and the claim binds to a free disk on that node, instead of binding first and dragging the pod to wherever the disk happens to be.
+
+Compared with `hostPath`, a `local` volume is safe to use from ordinary apps: the scheduler knows which node holds it, and no pod gets to pick an arbitrary path on the host.
+
+The price is that the pod is now tied to one node:
+
+- If the node dies, the pod stays `Pending` until the node comes back. If the disk died with it, the data is gone.
+- <Term to="kubernetes/cordon-and-drain">Draining</Term> the node for maintenance can evict the pod, but it has nowhere else to go until the node returns.
+- A cloud instance's local SSD is usually wiped when the instance is stopped or replaced, which autoscaling and node upgrades do routinely.
+
+So local disks suit software that keeps its own copies across nodes, such as replicated databases, Kafka or Elasticsearch, where losing one replica's disk means rebuilding it from the others. They also suit caches and scratch data that can be regenerated.
+
+## Choosing
+
+- One database pod on a managed cluster: a zonal cloud disk from the default class. Simple, and survives node loss.
+- A database that must survive a zone outage without its own replication: a regional disk.
+- Shared files written by many pods: a file share with `ReadWriteMany`.
+- A replicated database or a search cluster that wants raw speed: local disks, one per replica, under a <Term to="apps/statefulsets">StatefulSet</Term>, with the app doing the replication.

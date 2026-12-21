@@ -7,6 +7,71 @@ group: storage
 builds_on: [persistent-volumes]
 optional: true
 position: [240, 1120]
+sources:
+  - title: Persistent Volumes, access modes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes
+  - title: Volumes, read-only mounts
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#read-only-mounts
+  - title: StatefulSets
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+  - title: GKE persistent volumes and provisioning
+    url: https://docs.cloud.google.com/kubernetes-engine/docs/concepts/persistent-volumes
+  - title: Amazon EBS Multi-Attach
+    url: https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volumes-multi.html
 ---
 
-Coming soon: a lesson on access modes.
+Every <Term to="apps/persistent-volumes">claim</Term> lists the **access modes** it needs, and every volume lists the ones it supports. They answer one question: how many places can mount this volume at once?
+
+| Mode | Short | Can be mounted |
+|---|---|---|
+| `ReadWriteOnce` | RWO | Read-write by a single **node**. Several pods on that node can share it |
+| `ReadOnlyMany` | ROX | Read-only by many nodes |
+| `ReadWriteMany` | RWX | Read-write by many nodes |
+| `ReadWriteOncePod` | RWOP | Read-write by a single **pod** in the whole cluster |
+
+The "once" in `ReadWriteOnce` means one node, not one pod. That surprises people: two pods of a <Term to="kubernetes/deployments">Deployment</Term> that land on the same node can both write to an RWO volume, while a third on another node can't mount it at all. If you need exactly one writer, use `ReadWriteOncePod`, which Kubernetes recommends for StatefulSets in production.
+
+<Figure title="Who gets to mount it" caption="Three pods on two nodes share one claim. Switch the access mode and the kind of storage behind it.">
+  <AccessModes />
+</Figure>
+
+## How each mode is enforced
+
+The modes are enforced in different places, so they fail in different ways:
+
+- **RWO** is enforced at attach time. The second node's pod is scheduled, then sits in `ContainerCreating` with a `FailedAttachVolume` event, because the disk is still attached to the first node. This is the classic symptom of a Deployment with more than one replica sharing a block disk.
+- **RWOP** is enforced by the scheduler. A second pod that uses the claim stays `Pending`, with the reason *node has pod using PersistentVolumeClaim with the same name and ReadWriteOncePod access mode*. It needs a CSI driver.
+- **ROX and RWX** aren't enforced by Kubernetes at all once the volume is mounted. They decide which claims match which volumes. A `ReadOnlyMany` volume is only read-only if pods mount it with `readOnly: true`.
+
+```yaml
+volumes:
+  - name: assets
+    persistentVolumeClaim:
+      claimName: shared-assets
+      readOnly: true            # this is what actually stops writes
+```
+
+A volume may support several modes, but each claim binds it with the modes it asked for, and a volume is only ever mounted in one mode at a time.
+
+## What your storage can do
+
+The mode you can get depends on the storage behind the claim, not on Kubernetes:
+
+| Storage | RWO | ROX | RWX | RWOP |
+|---|---|---|---|---|
+| Block disks: EBS, Persistent Disk, Azure Disk | ✓ | Some | ✗ | ✓ with CSI |
+| File shares: NFS, EFS, Filestore, Azure Files, CephFS | ✓ | ✓ | ✓ | ✓ with CSI |
+| `local` and `hostPath` | ✓ | ✗ | ✗ | ✗ |
+
+A block disk is a device plugged into one machine. Some can be attached read-only to many machines, and a few, like EBS io2 Multi-Attach, can be attached read-write to several machines in one zone, but only for software built to coordinate its own writes, such as a clustered filesystem. If many pods on many nodes need to write the same files, you want a file share.
+
+When a claim asks for a mode the class can't provide, provisioning fails and the claim stays `Pending`. `kubectl describe pvc` shows a `ProvisioningFailed` event from the driver.
+
+## Choosing a mode
+
+- One database pod with its own disk: `ReadWriteOncePod`, or `ReadWriteOnce` if your driver doesn't support RWOP yet.
+- Replicas that each need their own data: one RWO or RWOP claim per pod. A <Term to="apps/statefulsets">StatefulSet</Term> creates them for you.
+- Many pods serving the same uploaded files: `ReadWriteMany` on a file share.
+- Many pods reading the same reference data: `ReadOnlyMany`, and mount it with `readOnly: true`.
+
+Claims are namespaced, so even `ReadWriteMany` volumes are only shared by pods in one namespace.
