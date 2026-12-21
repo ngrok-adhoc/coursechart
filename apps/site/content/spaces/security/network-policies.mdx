@@ -1,11 +1,183 @@
 ---
 title: Network policies
-summary: Restrict which pods can talk to each other and to the outside world.
+summary: Restrict which pods can talk to each other and to the outside world, in both directions.
 kind: topic
 icon: brick-wall
 group: access
 builds_on: [namespaces]
 position: [0, 260]
+sources:
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+  - title: Declare Network Policy
+    url: https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/
+  - title: NetworkPolicy API reference
+    url: https://kubernetes.io/docs/reference/kubernetes-api/policy-resources/network-policy-v1/
+  - title: Well-Known Labels, Annotations and Taints
+    url: https://kubernetes.io/docs/reference/labels-annotations-taints/
 ---
 
-Coming soon: a lesson on network policies.
+Out of the box, a Kubernetes network is flat. Every <Term to="kubernetes/pods">pod</Term> can open a connection to every other pod, in every namespace, and to anything on the internet. A compromised frontend can talk straight to the database, and a test workload can reach production. <Term to="security/namespaces">Namespaces</Term> separate names and permissions, not traffic.
+
+A **NetworkPolicy** narrows that down. It picks some pods and lists the connections they may receive, make, or both. Everything else to or from those pods is dropped.
+
+## The network plugin does the work
+
+Like an Ingress, a NetworkPolicy is only a description. The cluster's network plugin enforces it, and not every plugin does: Calico and Cilium do, for example, while some simple plugins accept your policies and ignore them. The API server can't tell you which, so check your plugin's documentation, then test a connection that should be blocked.
+
+Policies cover layer 4: TCP, UDP and SCTP connections between IP addresses and ports. They know pods by their labels, namespaces by their labels, and everything else by IP range.
+
+## Isolated or not
+
+Every pod starts **non-isolated** in both directions: anything may connect to it, and it may connect to anything. A pod becomes **isolated for ingress** as soon as any policy selects it and has `Ingress` in its `policyTypes`, and **isolated for egress** the same way with `Egress`. Once isolated in a direction, it only allows what some policy that selects it allows in that direction.
+
+Three rules follow from that:
+
+- **Policies only allow.** There is no deny rule. A policy that allows nothing still matters, because selecting a pod isolates it.
+- **Policies add up.** When several policies select a pod, it allows the union of what they allow, and their order never matters.
+- **Both ends must agree.** A connection from pod A to pod B needs A's egress and B's ingress to allow it. Replies on an allowed connection are allowed automatically.
+
+The usual starting point is a default deny for a namespace: a policy whose empty `podSelector` selects every pod in it, with no rules.
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: shop
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+```
+
+Then you add one small policy per path the app really needs:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-to-api
+  namespace: shop
+spec:
+  podSelector:
+    matchLabels:
+      app: api
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: frontend
+      ports:
+        - port: 8080
+```
+
+<Figure title="What can reach what" caption="An online shop with default deny for ingress. Toggle policies and pick a connection: the packet stops at whichever side refuses it, and the panel says which policy isolated that pod and whether any rule lets the connection through. The in and out tags show each pod's isolation.">
+  <PolicyLab />
+</Figure>
+
+## Choosing peers
+
+A rule's `from` or `to` list holds peers, and a connection is allowed when it matches *any* peer in the list and any of the rule's `ports`.
+
+| Peer | Selects |
+|---|---|
+| `podSelector` | Pods with these labels in the policy's own namespace |
+| `namespaceSelector` | Every pod in namespaces with these labels |
+| both, in one entry | Pods with these labels, in namespaces with those labels |
+| `ipBlock` | An IP range, with optional `except` ranges |
+
+The third row is the classic trap. These two rules differ by one dash:
+
+```yaml
+# One peer: pods labelled app=prometheus in the monitoring namespace
+- from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+      podSelector:
+        matchLabels:
+          app: prometheus
+
+# Two peers: any pod in monitoring, OR app=prometheus pods in this namespace
+- from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+    - podSelector:
+        matchLabels:
+          app: prometheus
+```
+
+A policy can't name a namespace directly, but the control plane gives every namespace the label `kubernetes.io/metadata.name` with its name, so selecting on that label works. Use `ipBlock` for addresses outside the cluster. Pod addresses change all the time, and traffic that passes through a load balancer or a node port may reach the policy with a rewritten source address.
+
+Ports can be a number, a named container port, or a range with `endPort`, and `protocol` defaults to TCP.
+
+## Egress, and the DNS trap
+
+Ingress policies protect a pod from others. Egress policies limit what a pod can reach, which matters when a pod is compromised: it can't call home or wander through the cluster. A default deny for egress looks like the ingress one with `Egress` instead.
+
+It also blocks DNS. Pods find Services by name through <Term to="kubernetes/cluster-dns">cluster DNS</Term>, which runs as pods in `kube-system`, and with egress denied every lookup times out. The app reports a DNS failure, not a blocked connection, which makes it hard to spot. Allow DNS in every namespace where you deny egress:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: shop
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+```
+
+Check your cluster's DNS pod labels first; `k8s-app: kube-dns` is common but not universal.
+
+One more trap sits in `policyTypes`. If you leave it out, `Ingress` is always set, and `Egress` is set only when the policy has egress rules. So a policy meant to allow some egress, written without `policyTypes`, also isolates its pods for ingress, with no ingress rules. Always write `policyTypes` out.
+
+## What policies can't do
+
+NetworkPolicy is deliberately small. It can't:
+
+- match host names, URLs, HTTP methods or anything else above layer 4;
+- encrypt traffic or check identities with TLS;
+- deny explicitly, or apply one default to every namespace;
+- log the connections it allows or drops;
+- block traffic from the pod's own node, or a pod's traffic to itself.
+
+Default deny for TCP, UDP and SCTP is guaranteed; what happens to ICMP, such as `ping`, depends on the plugin. Some network plugins add their own policy resources that cover host names, cluster-wide defaults or logging. A <Term to="ecosystem/service-meshes">service mesh</Term> adds policy by workload identity and by HTTP request.
+
+## Testing a policy
+
+Test from inside the namespace, with a pod that carries the labels you want to test as:
+
+```sh
+kubectl -n shop run probe --rm -it --image=busybox:1.37 --labels=app=frontend -- \
+  wget -qO- --timeout=2 http://api:8080/healthz      # allowed: prints the response
+kubectl -n shop run probe --rm -it --image=busybox:1.37 --labels=app=frontend -- \
+  wget -qO- --timeout=2 http://db:5432               # blocked: "download timed out"
+kubectl -n shop describe networkpolicy               # what each policy selects and allows
+```
+
+A blocked connection usually times out rather than failing fast, because the plugin drops the packets.
+
+## Key takeaways
+
+- Pods accept and make any connection until a policy selects them for `Ingress` or `Egress`. Then only what some selecting policy allows gets through.
+- Policies only allow and they add up. A connection needs the sender's egress and the receiver's ingress.
+- One peer entry with both selectors means AND; separate entries mean OR. Select namespaces by `kubernetes.io/metadata.name`.
+- Denying egress blocks DNS until you allow it. Write `policyTypes` explicitly.
+- Your network plugin must enforce policies. They work at layer 4 only.
