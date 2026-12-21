@@ -7,6 +7,59 @@ group: cncf
 builds_on: [cncf]
 optional: true
 position: [520, -580]
+sources:
+  - title: K9s
+    url: https://k9scli.io/
+  - title: Headlamp
+    url: https://headlamp.dev/
+  - title: From Kubernetes Dashboard to Headlamp
+    url: https://kubernetes.io/blog/2026/06/01/dashboard-to-headlamp/
+  - title: Deploy and Access the Kubernetes Dashboard (deprecated)
+    url: https://kubernetes.io/docs/tasks/access-application-cluster/web-ui-dashboard/
+  - title: Lens K8S IDE documentation
+    url: https://docs.lenshq.io/k8slens/
+  - title: Lens subscription and licensing FAQ
+    url: https://docs.lenshq.io/faq/subscription-and-licensing/
+  - title: Freelens
+    url: https://github.com/freelensapp/freelens
+  - title: Headlamp on CNCF
+    url: https://www.cncf.io/projects/headlamp/
 ---
 
-Coming soon: a lesson on lens and cluster UIs.
+<Term to="kubernetes/kubectl">kubectl</Term> can do everything, but it answers one question at a time. Finding out why a rollout is stuck means listing pods, describing one, reading its events, fetching its logs, and running `get` again to see whether anything changed. Cluster UIs put that loop on one screen and keep it live.
+
+They all work the same way underneath. Each reads your <Term to="kubernetes/kubeconfig">kubeconfig</Term>, picks a context, and talks to the same API server as kubectl, with the same credentials. Instead of one request per command, they open **watches** on the resources they show, so the API server streams every change as it happens. And because they use your identity, RBAC applies exactly as it does to kubectl: a UI can't show or do anything you couldn't do from the command line.
+
+<Figure title="Same cluster, three tools" caption="The api pod falls into CrashLoopBackOff and recovers on its own. k9s and the GUI show it as it happens. kubectl shows a snapshot each time you run it. Delete a pod as dev-admin, then try as prod-viewer.">
+  <ClusterViews />
+</Figure>
+
+## The common ones
+
+| Tool | Runs as | Licence | Good for |
+|---|---|---|---|
+| k9s | A terminal UI | Apache 2.0 | Fast keyboard-driven work, over SSH too |
+| Headlamp | A desktop app, or a web app deployed in the cluster | Apache 2.0 | A shared web UI with plugins, or a free desktop app |
+| Lens | A desktop app | Proprietary, free tier | A full desktop IDE with built-in metrics and extras |
+| Freelens | A desktop app | MIT | Lens's open source core, carried on by the community |
+
+**k9s** fills your terminal with a live table, and you move around it with `vim`-like keys. Type `:pods`, `:deploy` or the short name of any resource, including custom resources, to switch views. `/` filters, `l` opens logs, `s` opens a shell in the container, `d` describes and `Ctrl-d` deletes. It also has XRay and Pulse views that show how resources relate and how the cluster is doing overall. Because it's a single binary, it's handy on a jump host.
+
+**Headlamp** is a Kubernetes web UI that runs either on your desktop, reading your kubeconfig like kubectl does, or inside the cluster behind an Ingress for a whole team, where each user signs in and sees what their RBAC allows. It shows multiple clusters at once, has a map view of how resources connect, and is extensible with plugins. Headlamp became an official Kubernetes subproject under SIG UI in 2025, and it's also a CNCF sandbox project.
+
+**Lens** from Mirantis was the first popular desktop "Kubernetes IDE", with live resource views, built-in metrics charts, Helm chart management, a terminal and port forwarding. It needs a Lens ID to activate. It's free for individuals and for organisations with less than $10 million in revenue or funding, and larger organisations need a paid plan. The open source build of its core, OpenLens, was retired, and the community fork **Freelens** continues that code under the MIT licence.
+
+## The Kubernetes Dashboard is retired
+
+For years the official answer was the Kubernetes Dashboard, a web UI you deployed into the cluster. Its maintainers archived it in early 2026 for lack of contributors, and the Kubernetes docs now point new installations to Headlamp instead. If you still run the Dashboard, plan to replace it.
+
+## UIs and GitOps
+
+A UI makes it easy to click Edit, change a replica count and save. Under <Term to="ecosystem/gitops">GitOps</Term> that edit is drift: the agent reports the app OutOfSync and may undo it. Use UIs to look, follow logs, shell in and debug, and make lasting changes through Git. Many teams give people read-only access to production for exactly this reason, which every one of these tools respects.
+
+## Key takeaways
+
+- Cluster UIs are API clients like kubectl. They read your kubeconfig and obey your RBAC.
+- They keep watches open, so what you see stays current. A `kubectl get` is a snapshot unless you add `--watch`.
+- k9s is the terminal choice, Headlamp the open source desktop and web choice, Lens the commercial desktop IDE.
+- The Kubernetes Dashboard is archived. Headlamp is its recommended successor.
