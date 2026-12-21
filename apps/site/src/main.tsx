@@ -32,6 +32,7 @@ import * as config from './components/config'
 import * as ecosystem from './components/ecosystem'
 import * as security from './components/security'
 import * as ops from './components/ops'
+import * as spinup from './components/spinup'
 import * as resources from './components/resources'
 import * as traffic from './components/traffic'
 
@@ -66,6 +67,7 @@ createRoot(document.getElementById('root')!).render(
         ...ecosystem,
         ...security,
         ...ops,
+        ...spinup,
         ...resources,
         ...traffic,
       }}

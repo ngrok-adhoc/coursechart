@@ -6,6 +6,148 @@ icon: workflow
 group: clusters
 builds_on: [local-clusters]
 position: [-520, 0]
+sources:
+  - title: kind Quick Start
+    url: https://kind.sigs.k8s.io/docs/user/quick-start/
+  - title: kind releases
+    url: https://github.com/kubernetes-sigs/kind/releases
+  - title: helm/kind-action
+    url: https://github.com/helm/kind-action
+  - title: kind CI resources
+    url: https://kind.sigs.k8s.io/docs/user/resources/
+  - title: Workflow syntax for GitHub Actions
+    url: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
+  - title: GitHub-hosted runners
+    url: https://docs.github.com/en/actions/concepts/runners/github-hosted-runners
+  - title: k3d cluster create
+    url: https://k3d.io/stable/usage/commands/k3d_cluster_create/
+  - title: Creating and managing clusters with eksctl
+    url: https://eksctl.io/getting-started/
+  - title: Version Skew Policy
+    url: https://kubernetes.io/releases/version-skew-policy/
 ---
 
-Coming soon: a lesson on clusters in CI.
+Unit tests can't tell you whether your manifests work. A Deployment with a typo in its selector, a Helm chart that renders invalid YAML, an RBAC rule that's one verb short, a controller that never reconciles: all of these pass every unit test and fail the moment they meet a real API server.
+
+So give your tests one. A <Term to="ecosystem/local-clusters">local cluster</Term> starts in about a minute on an ordinary CI runner, costs nothing extra, and is deleted when the job ends. Every run gets a clean cluster that nobody else touched, which is exactly what you want from a test.
+
+## The shape of a job
+
+Every cluster-backed CI job follows the same steps: build your image, create a cluster, load the image into it, deploy, wait until it's ready, test, and clean up. When a test fails, save the cluster's logs before the cluster disappears, because they're the only record of what went wrong.
+
+<Figure title="A version matrix of throwaway clusters" caption="Run the workflow with and without the failing test. Each job has its own runner and its own cluster, so a failure in one can't leak into another. Timings are illustrative.">
+  <CiPipeline />
+</Figure>
+
+Notice the two counters. The matrix runs in parallel, so testing three Kubernetes versions takes about as long as testing one on the wall clock. It still uses three runners' worth of time, which is what you pay for.
+
+## A GitHub Actions workflow
+
+[helm/kind-action](https://github.com/helm/kind-action) installs kind and creates a cluster in one step. Here it runs against three Kubernetes versions, using node images from kind v0.33.0:
+
+```yaml
+name: e2e
+on: pull_request
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node:
+          - kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          - kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          - kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t my-app:ci .
+
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: e2e
+          node_image: ${{ matrix.node }}
+          wait: 120s
+
+      - name: Load the image into the nodes
+        run: kind load docker-image my-app:ci --name e2e
+
+      - name: Deploy and wait
+        run: |
+          kubectl apply -f deploy/
+          kubectl rollout status deployment/my-app --timeout=120s
+
+      - name: Test
+        run: make e2e
+
+      - name: Export cluster logs
+        if: failure()
+        run: kind export logs ./kind-logs --name e2e
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: kind-logs-${{ strategy.job-index }}
+          path: ./kind-logs
+```
+
+A few lines in there carry most of the weight:
+
+- **`fail-fast: false`.** GitHub's default is `true`, which cancels every other job in the matrix as soon as one fails. For a version matrix you want the opposite: knowing that only 1.35 fails is the useful answer.
+- **Pinned digests.** kind's release notes say you "must use the `@sha256` digest" to get an image built for that kind release. Pinning also means a run next month tests the same thing as a run today.
+- **`wait` and `rollout status`.** A cluster that exists isn't a cluster that's ready, and a Deployment that's applied isn't running. Wait for both, or tests fail at random depending on how fast the runner was. The <Term to="kubernetes/rollouts">rollouts</Term> lesson covers what `rollout status` waits for.
+- **`kind load`, not a registry push.** The image never leaves the runner, so you need no registry credentials and no cleanup of test tags. Use a real tag, not `:latest`, so the kubelet uses the loaded copy.
+- **Logs on failure.** `kind export logs` collects the node journals, kubelet logs, container logs and pod logs into one folder. Upload it as an artifact and you can debug a failed run after the cluster is gone.
+
+## Cleaning up
+
+On GitHub-hosted runners, cleanup mostly takes care of itself: each job runs on a new virtual machine, so a leftover cluster can't reach the next run.
+
+**Self-hosted runners are different.** They're reused, so a cluster left behind by a failed job keeps its containers running and holds onto its name, and the next `kind create cluster --name e2e` fails because the name is taken. Delete the cluster in a step that always runs, whatever happened before:
+
+```yaml
+      - name: Delete cluster
+        if: always()
+        run: kind delete cluster --name e2e
+```
+
+Deleting a cluster that doesn't exist isn't an error in kind, so this step is safe to run every time. If two jobs can share a runner at once, give each cluster a unique name, such as one that includes the run ID.
+
+## Other CI systems
+
+Nothing above is specific to GitHub. kind and k3d need one thing from the runner: a Docker daemon they can start containers in. On a VM runner that's usually already there. On a runner that is itself a container, such as many GitLab or Jenkins setups, you need Docker-in-Docker or access to the host's Docker socket. The [kind-ci/examples](https://kind.sigs.k8s.io/docs/user/resources/) project collects working setups for several CI systems. kind-action's README notes that hosted macOS and Windows runners don't provide Docker for Linux containers, so run these jobs on Linux.
+
+k3d works the same way, and its `--registry-create` flag gives each job a private registry, which helps when your tests push images as part of the flow:
+
+```sh
+k3d cluster create e2e --agents 2 --registry-create e2e-registry --wait
+```
+
+## Which cluster to test against
+
+| | Startup | Isolation |
+|---|---|---|
+| **Local cluster per job** | About a minute | Complete |
+| **Shared test cluster** | None, it's always on | A namespace per run, if you're careful |
+| **Cloud cluster per run** | Many minutes: 15 to 20 for EKS with eksctl | Complete |
+
+| | Cost | Tests real cloud parts |
+|---|---|---|
+| **Local cluster per job** | Runner time only | No |
+| **Shared test cluster** | One cluster, always running | Yes |
+| **Cloud cluster per run** | A cluster per run | Yes |
+
+Start with a local cluster per job. It catches most mistakes, costs almost nothing and never interferes with another run. Add a real cloud cluster for the things a local one can't fake: cloud load balancers, storage classes, IAM integration. eksctl's own guide says creating an EKS cluster "typically takes 15-20 minutes", which is why that check usually runs nightly or before a release, not on every push.
+
+## Testing across versions
+
+Your users don't all run the newest Kubernetes. The project supports three minor versions at a time, and managed providers lag behind or offer longer support. Testing the oldest version you support catches APIs that are too new for it. Testing the newest catches deprecated APIs that are gone. A three-entry matrix covers it, as in the workflow above.
+
+## Key takeaways
+
+- Test manifests, charts and controllers against a real API server. A local cluster per job gives you one for free.
+- Build, create, load, deploy, wait, test, and export logs on failure.
+- Pin node image digests and use `fail-fast: false` for version matrices.
+- Hosted runners are fresh VMs. On self-hosted runners, delete the cluster in a step that always runs.
