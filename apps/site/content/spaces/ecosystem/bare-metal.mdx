@@ -6,6 +6,127 @@ icon: cpu
 group: clusters
 builds_on: [k3s]
 position: [-520, 260]
+sources:
+  - title: Installing kubeadm
+    url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/
+  - title: Creating a cluster with kubeadm
+    url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/
+  - title: kubeadm init
+    url: https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-init/
+  - title: Troubleshooting kubeadm
+    url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/troubleshooting-kubeadm/
+  - title: Options for highly available topology
+    url: https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/ha-topology/
+  - title: kubeadm token
+    url: https://kubernetes.io/docs/reference/setup-tools/kubeadm/kubeadm-token/
+  - title: Upgrading kubeadm clusters
+    url: https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/
+  - title: Version Skew Policy
+    url: https://kubernetes.io/releases/version-skew-policy/
+  - title: MetalLB
+    url: https://metallb.io/
+  - title: kube-vip
+    url: https://kube-vip.io/
+  - title: Cluster API introduction
+    url: https://cluster-api.sigs.k8s.io/introduction
+  - title: Cluster API concepts
+    url: https://cluster-api.sigs.k8s.io/user/concepts
 ---
 
-Coming soon: a lesson on bare metal.
+Running Kubernetes on your own machines means every layer of the stack is yours: the hardware, the network, the control plane, the upgrades. In return you get full control, no per-cluster fees, and hardware you can't rent, like the GPUs already in your rack or the machine bolted to a factory wall.
+
+There are two common ways to do it. <Term to="ecosystem/k3s">k3s</Term> gives you a small, opinionated cluster with the gaps already filled. **kubeadm** is the upstream tool: it builds a stock cluster from standard parts and leaves the choices to you. This lesson walks through kubeadm, then covers the jobs a cloud used to do that you now own, whichever tool you pick.
+
+## What kubeadm does, and doesn't
+
+kubeadm "performs the actions necessary to get a minimum viable, secure cluster up and running". It generates certificates, writes the control plane manifests, starts etcd, configures the kubelet and hands out join tokens. It doesn't create machines, install the operating system, or choose your network plugin. The docs are frank that this is "an advanced task that requires multiple machines (physical or virtual) and careful configuration."
+
+Each machine needs a deb- or rpm-based Linux, 2 GiB of RAM or more, at least 2 CPUs on control plane machines, and full network connectivity to the others. Every machine then gets a container runtime, the kubelet and kubeadm.
+
+## From three machines to a cluster
+
+Step through it. Watch when pods appear on each machine, and what `kubectl get nodes` says at each point.
+
+<Figure title="Bootstrapping with kubeadm" caption="Step 2 plays through kubeadm init's phases in order. Static pods are orange: the kubelet starts them from files on disk, before any API server exists. Notice CoreDNS stays Pending until step 3.">
+  <KubeadmBootstrap />
+</Figure>
+
+The control plane is created by the kubelet, not by Kubernetes. kubeadm writes manifests for etcd, the API server, the controller manager and the scheduler into `/etc/kubernetes/manifests`, and "the kubelet watches this directory for Pods to create on startup". These **static pods** are how a cluster starts itself up without already having a cluster.
+
+On the first control plane machine:
+
+```sh
+sudo kubeadm init \
+  --control-plane-endpoint=k8s-api.example.internal:6443 \
+  --pod-network-cidr=10.244.0.0/16
+
+mkdir -p $HOME/.kube
+sudo cp -i /etc/kubernetes/admin.conf $HOME/.kube/config
+sudo chown $(id -u):$(id -g) $HOME/.kube/config
+```
+
+Set `--control-plane-endpoint` from day one, even with a single control plane machine. It names "the shared endpoint for all control-plane nodes", a DNS name or load balancer address. Point that name at the first machine for now and at a load balancer later. The docs warn that turning a cluster created without it into a highly available one "is not supported by kubeadm". `--pod-network-cidr` is the range your network plugin hands pod IPs out of; check what your plugin expects.
+
+Then install a network plugin. This step isn't optional: "Cluster DNS (CoreDNS) will not start up before a network is installed", and you can install only one per cluster. Once CoreDNS is running, join the workers with the command `kubeadm init` printed:
+
+```sh
+sudo kubeadm join k8s-api.example.internal:6443 \
+  --token abcdef.0123456789abcdef \
+  --discovery-token-ca-cert-hash sha256:<hash>
+```
+
+The token proves the worker is allowed to join. The hash lets the worker check it's talking to the right cluster before it trusts it. Tokens expire after 24 hours by default; make a fresh one with `kubeadm token create --print-join-command`. Treat both like passwords: "anyone with this token can add authenticated nodes to your cluster."
+
+## A control plane that survives a failure
+
+One control plane machine is a single point of failure. For production, the kubeadm docs describe two highly available layouts:
+
+| | Stacked etcd | External etcd |
+|---|---|---|
+| **Layout** | Each control plane machine also runs an etcd member | etcd runs on its own machines |
+| **Machines** | At least 3 | At least 3 control plane plus 3 etcd |
+| **Trade-off** | Simpler, but losing a machine loses an API server and an etcd member together | Twice the machines, but failures are separate |
+| **Default in kubeadm** | Yes | No |
+
+Either way, the API servers sit behind one address. In a cloud that's a load balancer you rent. On bare metal you provide it: a hardware load balancer, HAProxy with keepalived, or **kube-vip**, which gives the control plane "a virtual IP and load balancer" without "relying on any external hardware or software". kube-vip runs as static pods with kubeadm, so it's there before the API server is.
+
+Add control plane machines with `kubeadm join ... --control-plane`. The <Term to="kubernetes/control-plane">control plane</Term> lesson explains why etcd wants three or five members.
+
+## What the cloud did that you now do
+
+Managed and cloud clusters hide a few jobs that turn into projects on bare metal.
+
+**LoadBalancer Services.** In a cloud, a `type: LoadBalancer` Service creates a real load balancer. On bare metal, nothing does. MetalLB's docs say it directly: "Kubernetes does not offer an implementation of network load balancers (Services of type LoadBalancer) for bare-metal clusters", and without one, those Services "will remain in the 'pending' state indefinitely". Install MetalLB or kube-vip and give it a range of IP addresses it may hand out. MetalLB can announce them on your local network or over BGP to your routers. k3s ships its own small implementation, ServiceLB.
+
+**Storage.** There are no cloud disks to attach. Either use local disks, which tie a pod to the node its data lives on, or run a distributed storage system that replicates data between machines. The <Term to="apps/cloud-vs-local-storage">cloud vs local storage</Term> lesson compares them, and <Term to="apps/storage-classes">storage classes</Term> is how you offer either to applications.
+
+**Machines.** A dead disk means someone walks to the rack. Keep spare capacity, so the cluster can absorb a lost node while you fix it.
+
+**Upgrades.** You upgrade the control plane, then every node, at least once a year. kubeadm plans and applies the control plane part:
+
+```sh
+sudo kubeadm upgrade plan
+sudo kubeadm upgrade apply v1.37.4
+```
+
+Then upgrade each node's kubelet in turn: <Term to="kubernetes/cordon-and-drain">drain</Term> it, upgrade, uncordon. The version skew rules decide the order: the API server goes first and never skips a minor version, and a kubelet may trail it by up to three minor versions but never lead it.
+
+## Many clusters on metal
+
+Once you run more than a couple of clusters, doing all this by hand gets old. **Cluster API** is a Kubernetes project for managing clusters "using a declarative API": you describe a cluster, its machines and their versions as objects in a management cluster, and controllers create, scale and upgrade them. It has providers for clouds and for bare metal, such as Metal3 and MAAS, and kubeadm is its default way to bootstrap the machines.
+
+## kubeadm or k3s
+
+| | kubeadm | k3s |
+|---|---|---|
+| **What you get** | A stock upstream cluster, no extras | A conformant cluster with networking, ingress, load balancing and storage included |
+| **Control plane** | Static pods: etcd, API server, controller manager, scheduler | One process, with sqlite, embedded etcd or an external database |
+| **Choices left to you** | CNI, ingress, LoadBalancer, storage, metrics | Few, unless you disable the defaults |
+| **Best for** | Matching upstream exactly, large clusters, teams that want to pick every part | Edge, small clusters, getting running fast |
+
+## Key takeaways
+
+- On bare metal every layer is yours, from disks to upgrades.
+- kubeadm bootstraps the control plane as static pods, then workers join with a token and a CA hash.
+- Install a network plugin before anything else works. Set `--control-plane-endpoint` from the start.
+- Production needs three control plane machines behind one address, plus something like MetalLB for LoadBalancer Services.

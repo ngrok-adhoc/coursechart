@@ -7,6 +7,131 @@ group: clusters
 builds_on: [creating-clusters]
 related: [local-clusters]
 position: [-260, 260]
+sources:
+  - title: K3s documentation
+    url: https://docs.k3s.io/
+  - title: K3s architecture
+    url: https://docs.k3s.io/architecture
+  - title: K3s quick start
+    url: https://docs.k3s.io/quick-start
+  - title: High availability embedded etcd
+    url: https://docs.k3s.io/datastore/ha-embedded
+  - title: K3s cluster datastore
+    url: https://docs.k3s.io/datastore
+  - title: K3s packaged components
+    url: https://docs.k3s.io/installation/packaged-components
+  - title: K3s basic network options
+    url: https://docs.k3s.io/networking/basic-network-options
+  - title: K3s at the CNCF
+    url: https://www.cncf.io/projects/k3s
+  - title: K3s releases
+    url: https://github.com/k3s-io/k3s/releases
 ---
 
-Coming soon: a lesson on k3s.
+k3s is a "fully compliant Kubernetes distribution" squeezed into one small binary. The docs sum it up as "Easy to install, half the memory, all in a binary of less than 100 MB." The API is the same Kubernetes API, so your manifests, Helm charts and kubectl habits carry over unchanged. What's different is how the cluster is put together.
+
+The name is a joke on "k8s": a five-letter word, half the size. The docs are firm that "there is no long form of K3s". It's a <Term to="ecosystem/cncf">CNCF</Term> Sandbox project.
+
+## One binary instead of many parts
+
+A cluster built with <Term to="ecosystem/bare-metal">kubeadm</Term> is a collection of separate pieces: the kubelet and container runtime run as system services, the control plane runs as static pods, and several jobs, like networking and ingress, are left for you to fill. k3s runs "all Kubernetes control plane components" in "a single binary and process", and ships working defaults for the gaps.
+
+<Figure title="A kubeadm node and a k3s node" caption="Switch between the three to see the same parts move. Dashed parts on the kubeadm node are jobs nothing does until you install something. On the k3s server, change the datastore to see what each option means.">
+  <K3sBinary />
+</Figure>
+
+The packaged add-ons are what make k3s feel finished out of the box:
+
+| Job | k3s's default |
+|---|---|
+| Pod networking | Flannel, with the VXLAN backend |
+| Ingress | Traefik |
+| LoadBalancer Services | ServiceLB |
+| Storage | local-path-provisioner |
+| DNS | CoreDNS |
+| Resource metrics | metrics-server |
+
+Turn any of them off with `--disable`, such as `--disable=traefik` or `--disable=servicelb`. Flannel is switched off differently: start k3s with `--flannel-backend=none`, then install the network plugin you want.
+
+Most of these are deployed from manifests that k3s writes to disk and applies for you, so they appear as ordinary pods in `kube-system`. If you'd rather bring your own ingress controller, disable Traefik before you install the other one, not after.
+
+## Install a server
+
+One command turns a Linux machine into a single-node cluster:
+
+```sh
+curl -sfL https://get.k3s.io | sh -
+```
+
+The script installs k3s as a service, starts it, and writes a kubeconfig to `/etc/rancher/k3s/k3s.yaml`. It also installs `kubectl`, `crictl` and an uninstall script. A minute later:
+
+```sh
+sudo kubectl get nodes
+```
+
+```text
+NAME     STATUS   ROLES           AGE   VERSION
+edge-1   Ready    control-plane   52s   v1.37.4+k3s1
+```
+
+That node is both the control plane and a worker. In k3s, servers run your pods too, unless you taint them.
+
+## Add agents
+
+k3s has two roles:
+
+- A **server** runs `k3s server`: the control plane and the datastore, plus the kubelet.
+- An **agent** runs `k3s agent`: "without any datastore or control-plane components". It's a worker.
+
+"Both servers and agents run the kubelet, container runtime, and CNI." To join an agent, give it the server's URL and the join token, which the server keeps at `/var/lib/rancher/k3s/server/node-token`:
+
+```sh
+# on the server
+sudo cat /var/lib/rancher/k3s/server/node-token
+
+# on each agent
+curl -sfL https://get.k3s.io | K3S_URL=https://edge-1:6443 K3S_TOKEN=<token> sh -
+```
+
+Setting `K3S_URL` is what makes the installer configure an agent instead of a server. Treat the token like a password: anyone who has it can join machines to your cluster.
+
+## The datastore
+
+A single k3s server keeps cluster state in **sqlite**, a file on its disk. That's the biggest single difference from upstream Kubernetes, and the reason k3s runs happily on small machines. It also means the server is the whole control plane: if that machine dies, the API goes with it.
+
+For a control plane that survives a failure, you have two options:
+
+| Datastore | How | When |
+|---|---|---|
+| sqlite | The default for one server | Edge devices, labs, anything you can rebuild |
+| Embedded etcd | `--cluster-init` on the first server, then join more | High availability with no extra infrastructure |
+| External database | `--datastore-endpoint` pointing at MySQL or Postgres | You already run a reliable database |
+
+With embedded etcd, each server is also an etcd member, so the same quorum rules apply as in any etcd cluster: use an odd number of servers, three or more. With three servers, one can fail. With four, still only one can, so the fourth adds cost without adding safety.
+
+```sh
+# first server
+curl -sfL https://get.k3s.io | K3S_TOKEN=<secret> sh -s - server --cluster-init
+
+# second and third servers
+curl -sfL https://get.k3s.io | K3S_TOKEN=<secret> sh -s - server \
+  --server https://<first-server>:6443
+```
+
+You can convert an existing single server by restarting it with `--cluster-init`. One warning from the docs: embedded etcd "may have performance issues on slower disks such as Raspberry Pis running with SD cards". etcd writes to disk on every change, so give it an SSD.
+
+## Where k3s fits
+
+- **Edge and IoT.** Small ARM boards, shop-floor computers, retail branches: places where every hundred megabytes of memory matters and nobody is there to fix things.
+- **Home labs and small servers.** A few machines become a cluster in minutes, with ingress and storage already working.
+- **Development and CI.** <Term to="ecosystem/local-clusters">k3d</Term> runs k3s nodes as containers, so you get the same distribution on your laptop as on your edge devices.
+- **Small production clusters.** Three servers with embedded etcd is a real HA control plane, and some teams prefer k3s's defaults to assembling the parts themselves.
+
+It's a worse fit when you need to match a cloud provider's managed cluster exactly, or when you want to choose every component yourself. kubeadm gives you stock parts and no defaults.
+
+## Key takeaways
+
+- k3s is a conformant Kubernetes distribution in one small binary, with networking, ingress, load balancing and storage included.
+- Servers run the control plane and datastore. Agents are workers that join with a URL and a token.
+- One server uses sqlite and is a single point of failure. For HA, run three or more servers with embedded etcd, or point them at an external database.
+- Turn off any packaged add-on with `--disable` if you'd rather bring your own.

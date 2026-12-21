@@ -5,6 +5,162 @@ kind: landmark
 icon: hard-drive
 group: storage
 position: [0, 880]
+sources:
+  - title: Volumes
+    url: https://kubernetes.io/docs/concepts/storage/volumes/
+  - title: Volume types
+    url: https://kubernetes.io/docs/reference/storage/volume-types/
+  - title: Ephemeral Volumes
+    url: https://kubernetes.io/docs/concepts/storage/ephemeral-volumes/
+  - title: Local ephemeral storage
+    url: https://kubernetes.io/docs/concepts/storage/ephemeral-storage/
+  - title: Projected Volumes
+    url: https://kubernetes.io/docs/concepts/storage/projected-volumes/
+  - title: Resource Management for Pods and Containers
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
 ---
 
-Coming soon: a lesson on volumes.
+A container's own filesystem is throwaway. Every file it writes lands in a thin writable layer on top of its image, and when the container crashes and the kubelet restarts it, the new container starts from the clean image again. Anything the old one wrote is gone.
+
+A **volume** is a directory that lives outside that layer. The <Term to="kubernetes/pods">pod</Term> declares it, and each container that wants it mounts it at a path of its choosing. Volumes solve three problems: keeping files across container restarts, sharing files between the containers of one pod, and getting data into a pod, from a ConfigMap, a Secret or a disk.
+
+## Declaring and mounting
+
+A volume has two halves. `spec.volumes` declares what the volume is, once, for the whole pod. Each container's `volumeMounts` says where that container sees it. The `name` joins the two.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+spec:
+  volumes:
+    - name: scratch            # empty space, deleted with the pod
+      emptyDir: {}
+    - name: config             # files from a ConfigMap, read-only
+      configMap:
+        name: web-config
+    - name: data               # a disk, through a PersistentVolumeClaim
+      persistentVolumeClaim:
+        claimName: web-data
+  containers:
+    - name: app
+      image: web:2.1
+      volumeMounts:
+        - name: scratch
+          mountPath: /scratch
+        - name: config
+          mountPath: /etc/app
+        - name: data
+          mountPath: /data
+```
+
+A container only sees the volumes it mounts. Two containers can mount the same volume at different paths, and one of them can mount it with `readOnly: true` while the other writes. That is how a log shipper reads what the app writes, the pattern the <Term to="kubernetes/sidecar-containers">sidecar</Term> lesson builds on.
+
+## How long the data lives
+
+The type of volume decides how long its files last. Some volumes are created when the pod starts on a node and deleted when the pod goes. Others point at storage that exists on its own and outlives any pod.
+
+<Figure title="What survives" caption="Write a file, then crash the container or replace the pod and see which mounts keep it. Edit the ConfigMap to see a configMap volume change under a running pod.">
+  <VolumeLifetimes />
+</Figure>
+
+| Where the file is | Survives a container restart | Survives the pod being replaced |
+|---|---|---|
+| The container's own filesystem | No | No |
+| `emptyDir` | Yes | No |
+| `configMap`, `secret`, `downwardAPI` | Rebuilt from the API object | Rebuilt from the API object |
+| `persistentVolumeClaim` | Yes | Yes |
+
+Every volume, of any type, keeps its data across container restarts. The difference is what happens when the pod itself is deleted, evicted, or replaced by a <Term to="kubernetes/deployments">Deployment</Term> during a rollout. A replacement pod is a new pod, often on another node, and it gets fresh copies of every volume that shares the pod's lifecycle.
+
+## Volume types
+
+There are many volume types, and they fall into a few families.
+
+| Family | Types | What it is for |
+|---|---|---|
+| Share the pod's lifecycle | `emptyDir`, `configMap`, `secret`, `downwardAPI`, `projected`, `image` | Scratch space, config and credentials, facts about the pod, files from an OCI image |
+| Storage at a known location | `hostPath`, `local`, `nfs`, `iscsi`, `fc` | A path on the node, or an existing network share or disk |
+| Storage through a claim | `persistentVolumeClaim`, `ephemeral` | Disks that Kubernetes provisions and attaches for you |
+| Drivers | `csi` | Anything a storage vendor ships a CSI driver for |
+
+The cloud disk types you may see in older examples, such as `awsElasticBlockStore`, `gcePersistentDisk` and `azureDisk`, are gone. Their code was removed from Kubernetes and the same disks now come through **CSI**, the Container Storage Interface: a standard API that lets storage vendors ship drivers without changing Kubernetes. You rarely name a CSI driver in a pod. You ask for a disk with a <Term to="apps/persistent-volumes">PersistentVolumeClaim</Term>, and the cluster's driver does the rest.
+
+## emptyDir
+
+An `emptyDir` is created empty when the pod is assigned to a node, and deleted for good when the pod leaves that node for any reason. A container crash doesn't remove the pod, so the data survives that. Use it for scratch space, caches, checkpoints of a long computation, or files one container produces and another serves.
+
+```yaml
+volumes:
+  - name: cache
+    emptyDir:
+      sizeLimit: 500Mi
+  - name: fast
+    emptyDir:
+      medium: Memory
+      sizeLimit: 64Mi
+```
+
+By default it lives on the node's disk, in the kubelet's directory, and counts toward the pod's ephemeral storage. If it grows past `sizeLimit`, the kubelet evicts the pod. With `medium: Memory`, the kubelet mounts a tmpfs instead. That's fast, but every file counts against the memory limit of the container that wrote it, and it can't be reclaimed under memory pressure the way a cache can. Always give a memory-backed `emptyDir` a `sizeLimit`.
+
+## Config, secrets and facts about the pod
+
+`configMap` and `secret` volumes turn each key of a <Term to="apps/configmaps">ConfigMap</Term> or <Term to="apps/secrets">Secret</Term> into a file. They are always mounted read-only. When you edit the ConfigMap or Secret, the kubelet updates the files in place, after a short delay, without restarting anything, so an app that rereads its config picks up the change. The exception is a file mounted with `subPath`, which never updates.
+
+`downwardAPI` writes facts about the pod into files, such as its labels, annotations, name and resource limits. `projected` combines several of these sources, ConfigMaps, Secrets, downward API fields and service account tokens, into one directory.
+
+## hostPath
+
+A `hostPath` volume mounts a file or directory from the node itself. It's an escape hatch with sharp edges:
+
+- A writable mount of the wrong path, such as the container runtime's socket or the kubelet's credentials, hands the pod control of the node.
+- The same pod sees different files on different nodes, because each node has its own disk.
+- Kubernetes doesn't count `hostPath` usage as the pod's storage, so a runaway writer can fill the node's disk.
+
+Node agents are the legitimate users. A log collector run as a <Term to="kubernetes/daemonsets">DaemonSet</Term> mounts `/var/log` read-only to read every container's logs. For an app that wants a node's disk for its data, use a `local` PersistentVolume instead, which <Term to="apps/cloud-vs-local-storage">Cloud vs local storage</Term> covers.
+
+## One volume, several mounts
+
+`subPath` mounts one subdirectory of a volume instead of its root, so two containers can keep their files apart on one disk:
+
+```yaml
+containers:
+  - name: mysql
+    image: mysql:8.4
+    volumeMounts:
+      - name: site-data
+        mountPath: /var/lib/mysql
+        subPath: mysql
+  - name: php
+    image: php:8.3-apache
+    volumeMounts:
+      - name: site-data
+        mountPath: /var/www/html
+        subPath: html
+```
+
+## Ephemeral disks
+
+Sometimes scratch space needs more than the node's disk can give: a fixed size, a faster disk, or a snapshot to start from. A **generic ephemeral volume** asks for a real provisioned disk that still lives and dies with the pod. The pod carries a claim template, Kubernetes creates a claim named `<pod>-<volume>`, and the claim is deleted with the pod.
+
+```yaml
+volumes:
+  - name: scratch
+    ephemeral:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          storageClassName: fast-ssd
+          resources:
+            requests:
+              storage: 50Gi
+```
+
+## Key takeaways
+
+- A volume is declared once under `spec.volumes` and mounted per container under `volumeMounts`, joined by name.
+- Every volume survives a container restart. Only storage behind a claim survives the pod being replaced.
+- `emptyDir` is per-pod scratch space on the node's disk, or in memory with `medium: Memory`.
+- ConfigMap and Secret volumes are read-only and update in place, except through `subPath`.
+- Avoid `hostPath` in apps. Reach for a PersistentVolumeClaim when data must outlive the pod.

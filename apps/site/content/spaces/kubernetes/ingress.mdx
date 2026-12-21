@@ -1,11 +1,274 @@
 ---
 title: Ingress
-summary: Route HTTP traffic from outside the cluster to services, with an ingress controller.
+summary: Route HTTP traffic from outside the cluster to Services by host and path, with an Ingress or the Gateway API.
 kind: topic
 icon: door-open
 group: services
 builds_on: [services]
 position: [700, 740]
+sources:
+  - title: Ingress
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/
+  - title: Ingress Controllers
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/
+  - title: Gateway API
+    url: https://kubernetes.io/docs/concepts/services-networking/gateway/
+  - title: Gateway API documentation
+    url: https://gateway-api.sigs.k8s.io/
+  - title: Gateway API v1.7.0 release notes
+    url: https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0
+  - title: Ingress NGINX retirement
+    url: https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/
+  - title: ingress2gateway
+    url: https://github.com/kubernetes-sigs/ingress2gateway
 ---
 
-Coming soon: a lesson on ingress.
+A `LoadBalancer` <Term to="kubernetes/services">Service</Term> puts one app on the internet. Do that for ten apps and you pay for ten load balancers, each with its own address and certificate, and none of them can tell `/api` from `/checkout`, because they only see TCP connections.
+
+An **Ingress** fixes that. It is a set of HTTP routing rules: requests for this host and this path go to that Service. One shared proxy in the cluster reads the rules, terminates TLS, and sends each request to the right Service. Everything behind it can stay a plain `ClusterIP` Service.
+
+## Rules: host, path, Service
+
+Here is an Ingress for a small shop. Requests for `shop.example.com` go to different Services depending on the path, and anything else under `example.com` lands on a marketing page:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop
+spec:
+  ingressClassName: edge
+  defaultBackend:
+    service:
+      name: not-found
+      port:
+        number: 80
+  rules:
+    - host: shop.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: storefront
+                port:
+                  number: 80
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  number: 80
+          - path: /checkout
+            pathType: Exact
+            backend:
+              service:
+                name: checkout
+                port:
+                  name: http
+    - host: "*.example.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: landing
+                port:
+                  number: 80
+```
+
+Every path needs a `pathType`, and the two portable ones behave differently:
+
+| `pathType` | Matches | `/api` rule and `/api/orders` | `/api` rule and `/apiv2` |
+|---|---|---|---|
+| `Exact` | The whole path, character for character | no | no |
+| `Prefix` | Whole path elements, split on `/` | yes | no |
+| `ImplementationSpecific` | Whatever the controller decides | depends | depends |
+
+`Prefix` compares elements, not characters, so `/api` matches `/api/orders` but not `/apiv2`. Both types are case sensitive. When several paths match, the longest one wins, and on a tie `Exact` beats `Prefix`. A wildcard host such as `*.example.com` covers exactly one extra label: `blog.example.com` matches, while `eu.shop.example.com` and plain `example.com` don't. A request that matches no rule goes to `defaultBackend`, or, if there isn't one, to whatever the controller does by default, usually a 404 page.
+
+<Figure title="Which rule wins" caption="Pick a host and a path. Each rule says why it matches or doesn't, and the Service that gets the request lights up. Try /apiv2, /Checkout and eu.shop.example.com.">
+  <IngressRouter />
+</Figure>
+
+The `port` of a backend is the Service's port, by number or by name. The trip from there to the container is the same as for any other client, covered in <Term to="kubernetes/service-ports">Service ports</Term>.
+
+## Nothing happens without a controller
+
+An Ingress is only data. Apply one to a fresh cluster and the API server stores it, and that's all: no proxy starts, no address appears. Something has to watch Ingresses and turn them into proxy configuration. That something is an **ingress controller**, and Kubernetes doesn't ship one. You install one, such as Traefik, HAProxy, Contour, an ngrok or cloud provider controller, or a mesh's gateway.
+
+A controller is a <Term to="controllers/controllers">controller</Term> in the usual sense. It watches Ingresses, Services and EndpointSlices, writes its proxy's routing table, and writes the address it serves on into each Ingress's status. Many controllers send traffic straight to the pod addresses they read from EndpointSlices, so a new pod gets traffic as soon as it is ready, without any change to the Ingress.
+
+A cluster can run several controllers, so each Ingress names one with `ingressClassName`. The class points at a controller:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: edge
+  annotations:
+    ingressclass.kubernetes.io/is-default-class: "true"
+spec:
+  controller: example.com/edge-controller
+```
+
+The annotation makes `edge` the default: an Ingress created without `ingressClassName` gets `edge` filled in. Without a default, a classless Ingress is up to each controller, and many ignore it. If two classes both claim to be the default, the API server refuses new Ingresses that leave the class out. Older manifests use the annotation `kubernetes.io/ingress.class` instead of the field; it is deprecated.
+
+<Figure title="From apply to address" caption="Install a controller or not, pick a class, and apply the Ingress. Watch who acts on it, the config the controller generates, and whether kubectl shows an address. Then add a pod and see the controller update the proxy on its own.">
+  <IngressController />
+</Figure>
+
+When an Ingress doesn't work, check the chain in that order:
+
+```sh
+kubectl get ingressclass                      # which classes exist, and which is the default
+kubectl get ingress shop                      # CLASS and ADDRESS; no ADDRESS means no controller took it
+kubectl describe ingress shop                 # rules, backends, and events from the controller
+kubectl get endpointslices -l kubernetes.io/service-name=api   # does the backend have ready pods?
+```
+
+## TLS at the edge
+
+To serve HTTPS, put the certificate and key in a Secret of type `kubernetes.io/tls`, with the keys `tls.crt` and `tls.key`, and list the hosts it covers:
+
+```yaml
+spec:
+  tls:
+    - hosts:
+        - shop.example.com
+      secretName: shop-tls
+```
+
+The controller terminates TLS on port 443, and that's the only TLS port an Ingress can describe. Traffic from the controller to your pods is plain HTTP unless the controller or a <Term to="ecosystem/service-meshes">service mesh</Term> encrypts it. The Secret must be in the Ingress's namespace, and the hosts in `tls` should match the hosts in `rules`.
+
+## Where Ingress runs out
+
+The Ingress API only describes hosts, paths, backends and TLS. Everything else people need, such as redirects, rewrites, header matching, rate limits, timeouts and weighted canaries, lives in controller-specific **annotations**. Each controller has its own names and its own behaviour, so an Ingress written for one controller often does something different, or nothing, on another.
+
+The API is also frozen. It is stable and Kubernetes has no plans to remove it, but it gets no new features. The project recommends the Gateway API for new work.
+
+The most widely used controller is gone, too. Kubernetes retired **ingress-nginx** in March 2026. Its last release, v1.15.1, came out on 19 March 2026, and it gets no more fixes, including security fixes. Check whether a cluster still runs it:
+
+```sh
+kubectl get pods --all-namespaces --selector app.kubernetes.io/name=ingress-nginx
+```
+
+If it does, move to another controller, or to the Gateway API. The `ingress2gateway` tool converts existing Ingresses into Gateway API resources.
+
+## The Gateway API
+
+The **Gateway API** is the successor to Ingress. It isn't built into Kubernetes; you install its <Term to="kubernetes/custom-resources">custom resources</Term>, and usually the controller you choose installs them for you. Its stable kinds are GatewayClass, Gateway, HTTPRoute and GRPCRoute, plus TCPRoute and UDPRoute since v1.6.
+
+Where an Ingress is one object owned by one team, the Gateway API splits the job by role:
+
+| Kind | Owned by | Says |
+|---|---|---|
+| GatewayClass | Infrastructure provider | Which controller implements Gateways of this class |
+| Gateway | Cluster operator | Listeners: ports, protocols, hostnames, TLS, and who may attach routes |
+| HTTPRoute | App developer | Which requests go to which Services |
+
+A platform team runs one shared Gateway, and each app team writes routes in its own <Term to="security/namespaces">namespace</Term>. By default a listener only accepts routes from the Gateway's own namespace, so sharing is an explicit choice on the listener:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  namespace: infra
+spec:
+  gatewayClassName: example-lb
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: "*.example.com"
+      tls:
+        certificateRefs:
+          - name: wildcard-example-com
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              shared-gateway-access: "true"
+```
+
+A route attaches by naming the Gateway in `parentRefs`. Whether the Gateway accepted it shows up in the route's own status, which is the first place to look when a route does nothing:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: shop
+  namespace: shop
+spec:
+  parentRefs:
+    - name: public
+      namespace: infra
+  hostnames:
+    - shop.example.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+      backendRefs:
+        - name: api
+          port: 80
+```
+
+<Figure title="Who may attach" caption="One Gateway in namespace infra, four HTTPRoutes from different teams. Change allowedRoutes and see which routes are accepted. Pick a route to read the condition it reports.">
+  <GatewayRoles />
+</Figure>
+
+## Matching and splitting traffic
+
+HTTPRoute puts the features Ingress left to annotations into the API itself. A rule can match on path, headers, query parameters and method; filters can redirect, rewrite and add or remove headers; and `backendRefs` take a `weight`, so a canary is plain YAML that works on any conforming implementation:
+
+```yaml
+rules:
+  - matches:
+      - headers:
+          - name: x-canary
+            value: "true"
+    backendRefs:
+      - name: web-v2
+        port: 80
+  - backendRefs:
+      - name: web-v1
+        port: 80
+        weight: 90
+      - name: web-v2
+        port: 80
+        weight: 10
+```
+
+Each weight is a share of the sum: 90 and 10 send about one request in ten to `web-v2`. Requests carrying the header skip the split, so testers always see the new version.
+
+<Figure title="A weighted canary" caption="Drag the weight and watch requests stream to each version. The observed share settles near the target. Requests with x-canary: true always go to web-v2.">
+  <RouteSplit />
+</Figure>
+
+Since v1.7, rules also take a standard `retry` block with `codes` and `attempts`. Sticky sessions are still experimental; <Term to="kubernetes/session-affinity">Session affinity</Term> covers what works today.
+
+## Ingress or Gateway?
+
+| | Ingress | Gateway API |
+|---|---|---|
+| Status | Stable and frozen | Stable, still adding features |
+| Installed with Kubernetes | Yes, the API; the controller is yours | No, add its CRDs and a controller |
+| Ownership | One object per app | Split between infra, operators and app teams |
+| Headers, weights, redirects | Controller annotations | In the API |
+| Protocols | HTTP and HTTPS | HTTP, HTTPS, gRPC, TLS, TCP, UDP |
+
+For a new cluster, start with the Gateway API. Keep existing Ingresses where they work, and make sure the controller behind them is still maintained.
+
+## Key takeaways
+
+- An Ingress maps hosts and paths to Services. A controller you install does the actual work, and `ingressClassName` says which one.
+- `Prefix` matches whole path elements and the longest match wins. Unmatched requests go to the default backend.
+- TLS ends at the ingress, on port 443, with a certificate from a TLS Secret.
+- Ingress is frozen and ingress-nginx is retired. The Gateway API splits routing across GatewayClass, Gateway and routes, and puts header matching, weights and retries in the API.
