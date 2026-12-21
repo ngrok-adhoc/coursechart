@@ -8,6 +8,130 @@ builds_on: [pod-security]
 related: [apparmor]
 optional: true
 position: [540, 120]
+sources:
+  - title: Restrict a Container's Syscalls with seccomp
+    url: https://kubernetes.io/docs/tutorials/security/seccomp/
+  - title: Seccomp and Kubernetes
+    url: https://kubernetes.io/docs/reference/node/seccomp/
+  - title: Configure a Security Context for a Pod or Container
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+  - title: Pod Security Standards
+    url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  - title: Seccomp security profiles for Docker
+    url: https://docs.docker.com/engine/security/seccomp/
 ---
 
-Coming soon: a lesson on seccomp.
+A program can't do anything outside its own memory by itself. To read a file, open a socket or start a process, it asks the Linux kernel through a **system call**, or syscall: `openat`, `socket`, `execve` and a few hundred more. Containers on a node all share that one kernel, so every syscall is a way in, and a bug in a rarely used one can be a way out.
+
+**Seccomp**, short for secure computing mode, is a kernel feature that filters a process's syscalls. A filter says which calls are allowed and what happens to the rest. Most programs use a small, predictable set, so blocking the others costs nothing and shrinks what an attacker can reach.
+
+## Choosing a profile
+
+In Kubernetes you pick a seccomp profile in the `securityContext`, for the whole pod or one container:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: default-pod
+spec:
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: test-container
+      image: hashicorp/http-echo:1.0
+      args: ["-text=just made some more syscalls!"]
+      securityContext:
+        allowPrivilegeEscalation: false
+```
+
+| `type` | What the container gets |
+|---|---|
+| `RuntimeDefault` | The container runtime's default profile. The usual choice. |
+| `Localhost` | A profile file on the node, named in `localhostProfile` by its path relative to the kubelet's seccomp directory, usually `/var/lib/kubelet/seccomp`. |
+| `Unconfined` | No filter. |
+
+Unlike AppArmor, seccomp is **off unless you ask for it**. A pod that sets no profile runs `Unconfined`, unless the node's kubelet runs with `--seccomp-default` (or `seccompDefault: true` in its config file), which makes `RuntimeDefault` the default for every pod on that node. That option has been stable since v1.27, but you have to turn it on per node. The baseline <Term to="security/pod-security">Pod Security Standard</Term> only forbids setting `Unconfined` explicitly, while restricted requires every pod to name `RuntimeDefault` or `Localhost`.
+
+A container with `privileged: true` always runs unconfined, whatever profile it names.
+
+## Watching the filter
+
+Each profile below comes from the kubernetes.io tutorial, which runs a small HTTP echo server under each one. Watch its syscalls pass the filter, then let an attacker who got a shell try a few classic first moves.
+
+<Figure title="Syscalls through the filter" caption="Each row is one syscall on its way to the kernel. Compare Unconfined and RuntimeDefault with the attacker on: unshare, keyctl and io_uring_setup only stop at the filter. mount fails either way, because the container lacks CAP_SYS_ADMIN. audit.json logs everything, violation.json stops the server from starting.">
+  <SyscallFilter />
+</Figure>
+
+Two layers are at work in that figure. Seccomp runs first and decides whether the kernel even looks at the call. If it passes, the kernel still applies its own checks, such as whether the process has the <Term to="security/pod-security">capability</Term> the call needs. Many of the calls the runtime default blocks are also gated by capabilities, so the filter is a second lock on those doors. Others, like the keyring calls, aren't, so the filter is the only lock.
+
+## The runtime default
+
+Each container runtime ships its own default profile, and they differ between runtimes and versions. Docker documents its one in detail: it denies by default and allows a long list of syscalls, which blocks around 44 of the 300 or more that exist. The blocked ones include `mount`, `unshare` and `setns` for namespaces, `keyctl` and `add_key` for the kernel keyring, which isn't namespaced, `kexec_load` and `reboot`, kernel module loading, `bpf`, and the `io_uring` calls, which have had bugs that let containers break out.
+
+The default is written to be safe for almost every program. A few legitimate tools do trip it, usually ones that build containers or manage namespaces themselves. For those, give the container a custom profile rather than switching seccomp off.
+
+## Writing your own profile
+
+A profile is a JSON file. `defaultAction` applies to every syscall that no rule matches, and each entry in `syscalls` lists names with their own action:
+
+```json
+{
+  "defaultAction": "SCMP_ACT_ERRNO",
+  "architectures": ["SCMP_ARCH_X86_64", "SCMP_ARCH_X86", "SCMP_ARCH_X32"],
+  "syscalls": [
+    {
+      "names": ["accept4", "bind", "brk", "close", "epoll_wait", "execve", "futex", "listen", "mmap", "openat", "read", "socket", "write"],
+      "action": "SCMP_ACT_ALLOW"
+    }
+  ]
+}
+```
+
+| Action | What happens to the call |
+|---|---|
+| `SCMP_ACT_ALLOW` | It goes through. |
+| `SCMP_ACT_ERRNO` | The kernel never runs it, and it fails with an error code, `EPERM` unless the profile names another. |
+| `SCMP_ACT_LOG` | It goes through and is written to the kernel's audit log. |
+
+The tutorial's workflow is a good one to copy:
+
+1. **Record.** Run the program under a profile of just `{ "defaultAction": "SCMP_ACT_LOG" }`. Every syscall is allowed and logged to the node's syslog as an `audit` line with its number.
+2. **Collect.** Exercise everything the program does, then gather the syscalls from the log.
+3. **Enforce.** Switch `defaultAction` to `SCMP_ACT_ERRNO` and allow only what you collected. Paths the program didn't take while you were recording will fail later, so record thoroughly.
+
+Put the file on every node that might run the pod, under the kubelet's seccomp directory, and point the pod at it:
+
+```yaml
+spec:
+  securityContext:
+    seccompProfile:
+      type: Localhost
+      localhostProfile: profiles/fine-grained.json
+```
+
+To check what a running container actually got, ask the runtime on its node. With containerd, `crictl inspect` shows the filter under `.info.runtimeSpec.linux.seccomp`.
+
+Older clusters set seccomp with annotations such as `seccomp.security.alpha.kubernetes.io/pod`. Current Kubernetes only supports the `seccompProfile` field.
+
+## Seccomp and AppArmor
+
+The two often get confused, because both restrict a container at the kernel. They look at different things:
+
+| | Seccomp | <Term to="security/apparmor">AppArmor</Term> |
+|---|---|---|
+| Decides on | Which syscalls may run at all | Which files, paths and network families an allowed call may use |
+| Default in Kubernetes | `Unconfined`, unless the kubelet enables seccomp defaulting | `RuntimeDefault` on nodes with AppArmor enabled |
+| Custom profiles live in | JSON files in the kubelet's seccomp directory | Profiles loaded into each node's kernel |
+| Available on | Any Linux node | Nodes with AppArmor enabled, such as Ubuntu and Debian |
+
+They stack well: seccomp shrinks the kernel surface a container can reach, and AppArmor limits what it can do with what's left.
+
+## Key takeaways
+
+- Seccomp filters a container's system calls before the kernel runs them.
+- Set `securityContext.seccompProfile` to `RuntimeDefault` almost everywhere. Without it, pods run unconfined unless the node enables seccomp defaulting.
+- The runtime default blocks syscalls ordinary programs don't need, such as keyring, namespace and kernel module calls.
+- For a tighter profile, record with `SCMP_ACT_LOG`, then allow only what you saw and deny the rest with `SCMP_ACT_ERRNO`.
+- Restricted pods must set `RuntimeDefault` or `Localhost`, and privileged containers are always unconfined.
