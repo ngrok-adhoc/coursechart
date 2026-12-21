@@ -769,7 +769,7 @@
 .ct-bw-stage-value {
   font: 11px/1.4 var(--cc-mono);
   color: var(--cc-text);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .ct-bw-trace > .ct-empty {
   grid-column: 1 / -1;

@@ -218,7 +218,7 @@ export function BuilderWiring() {
               transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
             >
               <span className="ct-bw-stage-label">{st.label}</span>
-              <span className="ct-bw-stage-value">{st.value}</span>
+              <span className="ct-bw-stage-value">{st.value.replace(/\(/g, '\u200b(')}</span>
             </motion.li>
           ))
         ) : (
