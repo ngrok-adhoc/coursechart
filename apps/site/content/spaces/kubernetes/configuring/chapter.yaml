@@ -1,0 +1,9 @@
+title: Configuring apps
+icon: sliders-horizontal
+group: running
+order: 6
+groups:
+  config: { title: Config, icon: file-cog, color: "#e6d36b" }
+  health: { title: Health, icon: gauge, color: "#7fd68a" }
+links:
+  - { topic: pods, position: [0, -240] }

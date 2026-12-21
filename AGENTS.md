@@ -5,8 +5,8 @@ A pnpm monorepo. Read README.md for what the project is and how content works.
 ## Structure
 
 - `packages/coursechart/src` is the reusable core. Keep it free of course-specific content: anything about Kubernetes or networking belongs in `apps/site`.
-  - `Coursechart.tsx` owns routing (`#/<space>/<topic>`), progress, the camera and the warp between spaces.
-  - `map/` draws one space: pan and zoom, nodes as HTML buttons, edges as SVG.
+  - `Coursechart.tsx` owns routing (`#/<space>/<chapter or topic>[/<topic>]`), progress, the camera, the warp between spaces and the slide between chapters. `chapters.ts` resolves routes and what each chapter's map shows.
+  - `map/` draws one chapter: pan and zoom, nodes as HTML buttons, edges as SVG.
   - `background/` is the default WebGL starfield. Backgrounds read the camera and warp Motion values each frame and must not re-render React per frame.
   - `lesson/` is the lesson view, which opens out of the selected node over the map, and `<Term>`.
   - `content/build.ts` validates content and resolves ids. It is pure, so test it directly; `vite.ts` only reads files and generates the virtual module.

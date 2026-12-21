@@ -1,0 +1,125 @@
+---
+title: Service meshes
+summary: Encrypt, retry and observe traffic between services with a mesh such as Istio or Linkerd, and what it costs.
+kind: topic
+icon: share-2
+builds_on: [services]
+related: [ingress, network-policies, sidecar-containers]
+position: [150, 420]
+sources:
+  - title: Istio ambient mode overview
+    url: https://istio.io/latest/docs/ambient/overview/
+  - title: "Istio: add workloads to the mesh"
+    url: https://istio.io/latest/docs/ambient/usage/add-workloads/
+  - title: "Istio: sidecar or ambient?"
+    url: https://istio.io/latest/docs/overview/dataplane-modes/
+  - title: "Linkerd: automatic mTLS"
+    url: https://linkerd.io/docs/features/automatic-mtls/
+  - title: "Linkerd: automatic proxy injection"
+    url: https://linkerd.io/docs/features/proxy-injection/
+  - title: Gateway API for Service Mesh
+    url: https://gateway-api.sigs.k8s.io/mesh/
+  - title: "Istio: ambient and Kubernetes NetworkPolicy"
+    url: https://istio.io/latest/docs/ambient/usage/networkpolicy/
+  - title: Network Policies
+    url: https://kubernetes.io/docs/concepts/services-networking/network-policies/
+---
+
+Split an app into twenty services and every call between them needs the same things: encryption, a way to know who is calling, timeouts, retries, and metrics that say which call is slow. You can write that into every service, in every language, and keep it consistent. Or you can move it out of the apps and into the network.
+
+A **service mesh** does the second. It puts a proxy on the path of every connection between your pods, and a control plane configures all the proxies at once. The apps keep making plain calls to <Term to="kubernetes/services">Services</Term>; the mesh encrypts, checks, retries and measures them on the way. Istio and Linkerd are the best known.
+
+## Two halves
+
+The **data plane** is the proxies. They intercept a pod's traffic transparently, usually with iptables rules or a CNI plugin, so the app doesn't need to know they exist. The **control plane** runs as a few pods in its own namespace. It watches Services and EndpointSlices, sends each proxy its routing and policy, and runs a certificate authority that gives every workload an identity.
+
+Where the proxies sit is the big design choice, and it changes what the mesh can do and what it costs.
+
+<Figure title="Three ways to carry one request" caption="The frontend calls the api, which fails one request in four. Switch between no mesh, a proxy in every pod, and Istio's ambient mode with and without a waypoint. Watch which hops are encrypted, and whether the retry policy can do anything.">
+  <MeshModes />
+</Figure>
+
+## Sidecars: a proxy in every pod
+
+The classic design adds a proxy container to every pod, as a <Term to="kubernetes/sidecar-containers">sidecar</Term>. Outbound calls leave the app, go through its own proxy, cross the network encrypted, and enter the destination pod through its proxy. Every proxy reads HTTP, so every hop can retry, time out, route by header and record per-request metrics.
+
+Linkerd works this way. Annotate a namespace or a workload with `linkerd.io/inject: enabled` and an admission webhook adds the proxy to new pods; since Linkerd 2.20 it is a native sidecar container. Existing pods only get one when they are recreated:
+
+```sh
+kubectl annotate namespace shop linkerd.io/inject=enabled
+kubectl -n shop rollout restart deployment
+```
+
+The cost is one proxy per pod. Each one takes memory and CPU, adds a hop on both ends of every call, and upgrading the mesh means restarting every workload.
+
+## Ambient: proxies per node
+
+Istio's **ambient mode** takes the proxies out of the pods. A small per-node proxy called **ztunnel**, written in Rust, handles layer 4: it carries traffic between nodes in an mTLS tunnel called HBONE, checks identities, applies L4 authorization and reports connection metrics. It never parses HTTP.
+
+For layer 7 features you add a **waypoint**, an Envoy proxy deployed per namespace or per service, outside the application pods. Traffic for workloads that use a waypoint passes through it, and it applies HTTP routing, retries and L7 policy. Joining the mesh is a label, and running pods join without a restart:
+
+```sh
+kubectl label namespace shop istio.io/dataplane-mode=ambient
+istioctl waypoint apply -n shop --enroll-namespace    # only if you need L7 features
+```
+
+Istio also still supports sidecars, and both modes can run in one mesh.
+
+## What you get
+
+| Feature | Without a mesh | With a mesh |
+|---|---|---|
+| Encryption between pods | Only if each app does TLS itself | Mutual TLS between proxies, on by default |
+| Caller identity | An IP address that changes with each pod | A certificate for the pod's ServiceAccount |
+| Access control | <Term to="kubernetes/network-policies">NetworkPolicy</Term> by labels and IPs, at layer 4 | Policy by identity, and by HTTP method and path with an L7 proxy |
+| Retries, timeouts, traffic splits | In each app's code | Configured once, applied by the proxies |
+| Metrics | Whatever each app exports | Request rate, errors and latency for every call |
+
+The identity part is what makes the encryption useful. In Linkerd, each proxy gets a TLS certificate bound to its pod's ServiceAccount, valid for 24 hours and renewed automatically, and connections between meshed pods use TLS 1.3. A proxy checks that the other side's certificate carries the identity it expects, so a request from `frontend` can't pretend to come from `payments`.
+
+Mesh traffic isn't encrypted everywhere by default. Linkerd accepts plaintext from pods outside the mesh unless an authorization policy forbids it, and health checks from the kubelet arrive unencrypted. Turn on strict mTLS once every client is in the mesh.
+
+## Configuring it with the Gateway API
+
+Each mesh has its own configuration resources, but both Istio and Linkerd also accept the Gateway API, through work called GAMMA. In a mesh, an HTTPRoute attaches to a **Service** instead of a Gateway, and applies to traffic sent to that Service from inside the cluster:
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: api
+  namespace: shop
+spec:
+  parentRefs:
+    - group: ""
+      kind: Service
+      name: api
+      port: 80
+  rules:
+    - backendRefs:
+        - name: api
+          port: 80
+      timeouts:
+        request: 2s
+      retry:
+        attempts: 2
+        codes: [502, 503]
+```
+
+A route in the Service's own namespace, like this one, is a **producer route** and affects every caller. A route in a client's namespace is a **consumer route** and only affects callers in that namespace, so one team can set a shorter timeout for its own calls. Once any route is attached to a Service, requests that match none of its rules are rejected. Retries became standard in Gateway API v1.7; check which fields your mesh supports. The same resources configure an <Term to="kubernetes/ingress">ingress Gateway</Term>, so one style of YAML covers traffic coming in and traffic between services.
+
+## Mesh and NetworkPolicy
+
+They overlap less than it seems, and most teams that need one want both. NetworkPolicy runs in the network plugin, below the mesh, and drops packets by address and port even for pods that aren't meshed or whose proxy is bypassed. The mesh decides by cryptographic identity and can look at requests. Use NetworkPolicy as the floor and mesh policy for the finer rules. Istio's ambient mode never bypasses NetworkPolicy, so allow the HBONE port, 15008, wherever you restrict ingress to meshed pods: tunnelled traffic arrives on it.
+
+## Do you need one?
+
+A mesh is another distributed system to run: a control plane to upgrade, a certificate authority to keep healthy, extra hops to debug, and more memory per node. It pays off when you have many services, several teams, and requirements like "every call is encrypted and authenticated" or "every service has the same golden metrics". For a handful of services, TLS in the apps, a good ingress, NetworkPolicies and client libraries for retries may be all you need. If you do adopt one, ambient mode or a lightweight sidecar mesh keeps the cost down, and you can start with encryption and add L7 features later.
+
+## Key takeaways
+
+- A mesh puts proxies on every connection and a control plane in charge of them, so encryption, identity, retries and metrics leave the app code.
+- Sidecar meshes such as Linkerd put a proxy in every pod: every hop reads HTTP, at the cost of a proxy per pod and restarts to join.
+- Istio ambient uses a per-node ztunnel for mTLS and L4 policy, and optional waypoints for L7. Pods join with a label.
+- Mesh identity comes from the pod's ServiceAccount, in short-lived certificates.
+- With the Gateway API, HTTPRoutes attach to Services to configure mesh traffic. Keep NetworkPolicy as the layer underneath.

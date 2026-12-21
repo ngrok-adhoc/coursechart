@@ -1,0 +1,131 @@
+---
+title: AppArmor
+summary: Limit what a container can touch with an AppArmor profile.
+kind: detail
+icon: shield
+builds_on: [pod-security]
+position: [-10, 400]
+optional: true
+sources:
+  - title: Restrict a Container's Access to Resources with AppArmor
+    url: https://kubernetes.io/docs/tutorials/security/apparmor/
+  - title: Linux kernel security constraints for Pods and containers
+    url: https://kubernetes.io/docs/concepts/security/linux-kernel-security-constraints/
+  - title: Configure a Security Context for a Pod or Container
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+  - title: Pod Security Standards
+    url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  - title: A quick guide to the AppArmor profile language
+    url: https://gitlab.com/apparmor/apparmor/-/wikis/QuickProfileLanguage
+---
+
+**AppArmor** is a Linux security module: part of the kernel that checks every file access, network socket and similar operation against a **profile** for the program making it. A profile is a short list of rules, such as "may read anything, may not write anywhere". The kernel enforces it no matter which user the process runs as, so even root inside the container can't write where its profile says no.
+
+Kubernetes lets you choose the profile for each container. It's an extra layer on top of the <Term to="kubernetes/pod-security">securityContext</Term>: where capabilities limit *what kinds* of privileged action a process can take, AppArmor limits *which files and resources* it can touch.
+
+## Choosing a profile
+
+Set `appArmorProfile` in a pod's or a container's `securityContext`. A container's setting wins over the pod's, and a pod-level setting covers every container, including init, sidecar and ephemeral ones.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hello-apparmor
+spec:
+  securityContext:
+    appArmorProfile:
+      type: Localhost
+      localhostProfile: k8s-apparmor-example-deny-write
+  containers:
+    - name: hello
+      image: busybox:1.28
+      command: ["sh", "-c", "echo 'Hello AppArmor!' && sleep 1h"]
+```
+
+There are three types:
+
+| `type` | What the container gets |
+|---|---|
+| `RuntimeDefault` | The container runtime's default profile. Applied automatically on nodes with AppArmor enabled when you set nothing. |
+| `Localhost` | A profile already loaded on the node, named in `localhostProfile`. |
+| `Unconfined` | No AppArmor checks at all. The baseline Pod Security Standard forbids it. |
+
+Before v1.30, profiles were chosen with an annotation, `container.apparmor.security.beta.kubernetes.io/<container>`. The field has been stable since v1.31, and the annotation is deprecated.
+
+AppArmor only exists on nodes whose kernel has it switched on, which is common on Ubuntu, Debian and SUSE. Distributions in the Red Hat family use SELinux, a different security module, configured through `seLinuxOptions` instead.
+
+## Rules in a profile
+
+The kubernetes.io tutorial uses this profile. It allows every file operation, then takes writes away:
+
+```text
+#include <tunables/global>
+
+profile k8s-apparmor-example-deny-write flags=(attach_disconnected) {
+  #include <abstractions/base>
+
+  file,
+
+  # Deny all file writes.
+  deny /** w,
+}
+```
+
+Three things about the rule language explain most of what you'll see:
+
+- **Anything not allowed is denied.** In enforce mode, an operation no rule allows fails and is logged, so a profile has to list everything the program needs.
+- **`deny` wins.** Deny rules are checked first and no allow rule can override them, however specific. A later `/tmp/** rw,` can't undo `deny /** w,`. They're also silent: write `audit deny` to have them logged.
+- **Networking is separate.** `file,` covers files only. A program that opens sockets needs a `network` rule.
+
+Edit the profile below and run the same commands against it:
+
+<Figure title="A container under AppArmor" caption="Tap a rule to switch it on or off. Try allowing writes under /tmp while deny /** w is on, then turn the deny off. Switch to RuntimeDefault or Unconfined to compare, and untick profile loaded to see what the kubelet does.">
+  <AppArmorLab />
+</Figure>
+
+Denied operations fail with an ordinary `Permission denied`, which the program can't tell apart from file permissions. For operations no rule allowed, the kernel log on the node says it was AppArmor, with the profile, the operation and the path, so that log is where to look when a confined program fails in a way you can't explain. If nothing is there, look for a plain `deny` rule.
+
+## Loading profiles onto nodes
+
+AppArmor profiles live in each node's kernel, not in the cluster. A `Localhost` profile has to be loaded on every node where the pod might run, because you don't know in advance where the scheduler will put it. The tutorial loads one over SSH with `apparmor_parser`:
+
+```sh
+ssh worker-1 'sudo apparmor_parser -q' <<'EOF'
+#include <tunables/global>
+profile k8s-apparmor-example-deny-write flags=(attach_disconnected) {
+  #include <abstractions/base>
+  file,
+  deny /** w,
+}
+EOF
+```
+
+Kubernetes has no built-in way to ship profiles to nodes. In practice people use node images built with the profiles, a DaemonSet that loads them, or the Security Profiles Operator. To see what a node has loaded, read `/sys/kernel/security/apparmor/profiles` on it.
+
+If a pod asks for a profile its node hasn't loaded, the kubelet won't run it. When only some nodes carry a profile, label them and use <Term to="kubernetes/node-selection">node selection</Term> to keep the pod there.
+
+## Checking a running container
+
+The container's main process reports its profile, and whether it's enforced:
+
+```sh
+kubectl exec hello-apparmor -- cat /proc/1/attr/current
+# k8s-apparmor-example-deny-write (enforce)
+
+kubectl exec hello-apparmor -- touch /tmp/test
+# touch: /tmp/test: Permission denied
+```
+
+A profile can also be loaded in **complain** mode, where violations are logged instead of blocked. That's a common way to try a new profile against a real workload before enforcing it.
+
+## Where it fits
+
+AppArmor and <Term to="kubernetes/seccomp">seccomp</Term> are both kernel filters, at different levels. Seccomp decides which system calls a process may make at all. AppArmor decides, for the calls that get through, which files, paths and network families they may act on. The runtime default for each is a sensible floor, and both are worth tightening for workloads that handle untrusted input.
+
+## Key takeaways
+
+- AppArmor confines a container to a profile of allowed file, network and other operations, enforced by the kernel even for root.
+- Choose it with `securityContext.appArmorProfile`: `RuntimeDefault`, `Localhost` with a profile name, or `Unconfined`, which baseline forbids.
+- Profiles must be loaded on every node that might run the pod, and the kubelet won't start a container whose profile is missing.
+- Unlisted operations are denied and logged. `deny` rules always win and stay silent unless written as `audit deny`. Check `/proc/1/attr/current` and the node's kernel log when something fails.

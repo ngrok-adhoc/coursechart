@@ -1,0 +1,93 @@
+---
+title: Creating a cluster
+summary: The ways to get a cluster, and how to choose between them.
+kind: landmark
+icon: hammer
+builds_on: [cluster]
+position: [0, 0]
+sources:
+  - title: Getting started
+    url: https://kubernetes.io/docs/setup/
+  - title: Production environment
+    url: https://kubernetes.io/docs/setup/production-environment/
+  - title: Learning environment
+    url: https://kubernetes.io/docs/setup/learning-environment/
+  - title: Releases
+    url: https://kubernetes.io/releases/
+  - title: Kubernetes Release Cycle
+    url: https://kubernetes.io/releases/release/
+  - title: Version Skew Policy
+    url: https://kubernetes.io/releases/version-skew-policy/
+  - title: Considerations for large clusters
+    url: https://kubernetes.io/docs/setup/best-practices/cluster-large/
+---
+
+Every <Term to="kubernetes/cluster">cluster</Term> is the same thing underneath: a control plane that decides, and nodes that run containers. What changes from one way of creating a cluster to the next is **who runs which part**. On your laptop a tool builds the whole thing inside Docker in a minute. In a cloud, the provider runs the control plane and you rent the nodes. On your own hardware, every layer is yours.
+
+The Kubernetes docs frame the choice the same way: "consider which aspects of operating a Kubernetes cluster (or abstractions) you want to manage yourself and which you prefer to hand off to a provider." This lesson maps out the options. The lessons around it go into each one.
+
+## Three families
+
+| | Runs on | Control plane |
+|---|---|---|
+| **Local**: kind, k3d, minikube | Your laptop or a CI runner | Inside a container or VM, run by the tool |
+| **Self-run**: kubeadm, k3s | Machines you own or rent | Yours to run, back up and upgrade |
+| **Managed**: EKS, AKS, GKE, DOKS | The provider's cloud | Run by the provider |
+
+| | Ready in | Lives for |
+|---|---|---|
+| **Local** | About a minute | Minutes to days, then deleted |
+| **Self-run** | An afternoon, the first time | Years |
+| **Managed** | Minutes, with one command | Years |
+
+**Local clusters** fake the machines. kind and k3d run each node as a container, minikube runs one in a container or a VM. They're meant to be thrown away, so nothing about them needs care. See <Term to="kubernetes/local-clusters">local clusters</Term>.
+
+**Self-run clusters** are real machines that you turn into a cluster. kubeadm is the official tool for it, and the docs call it "the officially supported tool for deploying Kubernetes" for clusters you manage yourself. <Term to="kubernetes/k3s">k3s</Term> packs the same job into a single binary. Both work on <Term to="kubernetes/bare-metal">bare metal</Term> or on rented virtual machines.
+
+**Managed clusters** hand the control plane to a cloud provider. You get an API endpoint, a kubeconfig and node pools to fill. Some go further and manage the nodes too. See <Term to="kubernetes/managed-kubernetes">managed Kubernetes</Term>.
+
+## Who runs what
+
+The families differ in which layers are left on your plate. Pick a kind of cluster and watch the markers move.
+
+<Figure title="Who runs each layer" caption="Tap a layer for detail. Orange is yours, purple is shared, green is done for you. Local clusters skip some layers entirely because you delete the cluster instead of maintaining it.">
+  <WhoRunsWhat />
+</Figure>
+
+Two things stay yours no matter what. Your workloads, of course. And the **choices**: which region, which Kubernetes version, which node sizes, when to upgrade. A managed cluster still runs whatever you ask it to, including the mistakes.
+
+## What every cluster needs
+
+Whichever route you take, the docs list the same pieces for a cluster you'd trust with real traffic:
+
+- **A control plane on more than one machine.** "By design, one-machine control plane services running on a single machine are not highly available." Replicate it, and put a load balancer in front of the API servers.
+- **etcd that survives a failure.** Its members need a majority, so run three or five. The <Term to="kubernetes/control-plane">control plane</Term> lesson explains why.
+- **Enough worker nodes**, or a way to add them quickly when one fails.
+- **A pod network.** Kubernetes defines the rules, and a CNI plugin implements them. Managed clusters and local tools install one for you; with kubeadm you choose.
+
+For a throwaway cluster, you can skip most of that. The docs put it plainly: if the cluster "can be discarded if something goes seriously wrong, this might meet your needs."
+
+## Versions and upgrades
+
+Kubernetes ships a minor release about three times a year and supports the three most recent ones. At the end of 2026 that's 1.38, 1.37 and 1.36. Each minor release gets about a year of patches, so **every cluster needs an upgrade at least once a year**, whoever runs it. Managed providers often support a version longer, sometimes for a fee.
+
+Upgrades follow the version skew rules. The API server goes first, one minor version at a time, and never skips one. The kubelet on each node may lag behind the API server by up to three minor versions but must never be newer. kubectl works within one minor version either side. These rules are why you can upgrade the control plane first and roll through the nodes afterwards.
+
+## Size limits
+
+One cluster goes a long way. Kubernetes is tested for up to 5,000 nodes, 110 pods per node, 150,000 pods and 300,000 containers. Most teams hit other reasons to split long before that: separating production from everything else, running in more than one region, or limiting how much one mistake can break. <Term to="kubernetes/regional-clusters">Regional clusters</Term> covers the region question.
+
+## How to choose
+
+- **Learning, or developing on your laptop?** A local cluster. Start with kind or minikube.
+- **Testing in CI?** A local cluster per job, created and deleted with the run. See <Term to="kubernetes/ci-clusters">clusters in CI</Term>.
+- **Running production in a cloud?** A managed service. The control plane is the hardest part to run well, and it's what they sell.
+- **Edge devices, a home lab, or machines you already own?** k3s, or kubeadm if you want stock upstream parts.
+- **Many clusters, created the same way every time?** Describe them as code with <Term to="kubernetes/terraform">Terraform</Term>, whichever family they come from.
+
+## Key takeaways
+
+- Every cluster is a control plane plus nodes. The options differ in who runs each layer.
+- Local clusters are disposable and fast. Self-run clusters give full control and full responsibility. Managed clusters hand off the control plane.
+- Production clusters need a replicated control plane, a healthy etcd majority and a pod network.
+- Every cluster needs at least one minor upgrade a year, applied in order without skipping versions.

@@ -109,37 +109,50 @@ function readContent(dir: string): CourseSource {
   }
   const courseFile = path.join(dir, 'course.yaml')
   const spacesDir = path.join(dir, 'spaces')
+  const readTopics = (dir: string) =>
+    fs
+      .readdirSync(dir)
+      .filter((name) => name.endsWith('.mdx'))
+      .sort()
+      .map((name) => {
+        const topicFile = path.join(dir, name)
+        const text = fs.readFileSync(topicFile, 'utf8')
+        const match = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/.exec(text)
+        let frontmatter: unknown
+        try {
+          frontmatter = match ? parseYaml(match[1]) : undefined
+        } catch (error) {
+          throw new Error(`${topicFile}: ${(error as Error).message}`)
+        }
+        return { file: topicFile, key: name.slice(0, -'.mdx'.length), frontmatter, body: match ? text.slice(match[0].length) : text }
+      })
   const spaces = fs
     .readdirSync(spacesDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => {
       const spaceDir = path.join(spacesDir, entry.name)
       const file = path.join(spaceDir, 'space.yaml')
-      const topics = fs
-        .readdirSync(spaceDir)
-        .filter((name) => name.endsWith('.mdx'))
-        .sort()
-        .map((name) => {
-          const topicFile = path.join(spaceDir, name)
-          const text = fs.readFileSync(topicFile, 'utf8')
-          const match = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/.exec(text)
-          let frontmatter: unknown
-          try {
-            frontmatter = match ? parseYaml(match[1]) : undefined
-          } catch (error) {
-            throw new Error(`${topicFile}: ${(error as Error).message}`)
-          }
-          return { file: topicFile, key: name.slice(0, -'.mdx'.length), frontmatter, body: match ? text.slice(match[0].length) : text }
+      // A subfolder with a chapter.yaml or lessons is a chapter, so lessons missing their chapter.yaml are reported rather than skipped.
+      const chapters = fs
+        .readdirSync(spaceDir, { withFileTypes: true })
+        .filter((sub) => sub.isDirectory())
+        .map((sub) => {
+          const chapterFile = path.join(spaceDir, sub.name, 'chapter.yaml')
+          return { id: sub.name, file: chapterFile, meta: fs.existsSync(chapterFile) ? readYaml(chapterFile) : undefined, topics: readTopics(path.join(spaceDir, sub.name)) }
         })
-      return { id: entry.name, file, meta: fs.existsSync(file) ? readYaml(file) : undefined, topics }
+        .filter((chapter) => chapter.meta !== undefined || chapter.topics.length > 0)
+      return { id: entry.name, file, meta: fs.existsSync(file) ? readYaml(file) : undefined, topics: readTopics(spaceDir), chapters }
     })
   return { file: courseFile, meta: fs.existsSync(courseFile) ? readYaml(courseFile) : undefined, spaces }
 }
 
 function generateModule(course: CourseManifest): string {
-  const spaces = course.spaces.map(({ topics, ...space }) => {
+  const spaces = course.spaces.map(({ topics, chapters, ...space }) => {
     const items = topics.map(({ file, ...topic }) => `{ ...${JSON.stringify(topic)}, load: () => import(${JSON.stringify(file)}) }`)
-    return `{ ...${JSON.stringify(space)}, topics: [\n${items.join(',\n')}\n] }`
+    // Chapters hold the same topic objects as the space, looked up by position.
+    const index = new Map(topics.map((t, i) => [t.id, i]))
+    const parts = chapters.map(({ topics: ids, ...chapter }) => `{ ...${JSON.stringify(chapter)}, topics: ${JSON.stringify(ids.map((id) => index.get(id)))}.map((i) => topics[i]) }`)
+    return `(() => { const topics = [\n${items.join(',\n')}\n]; return { ...${JSON.stringify(space)}, topics, chapters: [\n${parts.join(',\n')}\n] } })()`
   })
   return `export default { title: ${JSON.stringify(course.title)}, spaces: [\n${spaces.join(',\n')}\n] }\n`
 }

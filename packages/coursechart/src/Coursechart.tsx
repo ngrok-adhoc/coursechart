@@ -8,6 +8,7 @@ import { Legend } from './map/Legend'
 import { ChapterSidebar } from './nav/ChapterSidebar'
 import { CourseMenu } from './nav/CourseMenu'
 import { SpaceMap } from './map/SpaceMap'
+import { mapOf, resolveRoute } from './chapters'
 import { useProgress } from './progress'
 import type { BackgroundProps, Camera, Course, MDXComponents, NodeProps, Topic, TopicState } from './types'
 
@@ -26,7 +27,7 @@ export interface CoursechartProps {
 const DEFAULT_ACCENT = '#6aa8ff'
 const readRoute = () => decodeURIComponent(location.hash.replace(/^#\/?/, ''))
 
-/** The whole app: course menu, chapters sidebar, map, lesson view and background. Routes with `#/<space>/<topic>`; `#/` opens the course menu. */
+/** The whole app: course menu, chapters sidebar, map, lesson view and background. Routes with `#/<space>/<chapter or topic>[/<topic>]`; `#/` opens the course menu. */
 export function Coursechart({ course, components, background: Background = StarfieldBackground, node = DefaultNode, storageKey = 'coursechart:progress' }: CoursechartProps) {
   const [route, setRoute] = useState(readRoute)
   useEffect(() => {
@@ -36,23 +37,55 @@ export function Coursechart({ course, components, background: Background = Starf
   }, [])
 
   const topics = useMemo(() => new Map(course.spaces.flatMap((s) => s.topics.map((t) => [t.id, t] as const))), [course])
-  const [routeSpace, routeTopic] = route.split('/')
+  const find = useCallback((id: string) => topics.get(id), [topics])
   const { completed, toggle } = useProgress(storageKey)
 
-  // `#/` opens the course menu over the space last on screen. The space on screen trails the route while the warp plays.
-  const menu = !routeSpace
+  // Each space reopens on the chapter the learner was last in.
+  const chaptersKey = `${storageKey}:chapters`
+  const [lastChapters, setLastChapters] = useState<Record<string, string>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(chaptersKey) ?? '{}')
+    } catch {
+      return {}
+    }
+  })
+  const parts = route.split('/')
+  const resolved = resolveRoute(course, parts, find, (space) => lastChapters[space.id])
+
+  // `#/` opens the course menu over the space last on screen. The chapter on screen trails the route while the warp or slide plays.
+  const menu = !parts[0]
   const lastKey = `${storageKey}:last-space`
   const [lastId] = useState(() => localStorage.getItem(lastKey) ?? undefined)
-  const [shownId, setShownId] = useState(() => (course.spaces.find((s) => s.id === (routeSpace || lastId)) ?? course.spaces[0]).id)
-  const shown = course.spaces.find((s) => s.id === shownId) ?? course.spaces[0]
-  const target = course.spaces.find((s) => s.id === routeSpace) ?? (menu ? shown : course.spaces[0])
+  const fallback = () => {
+    const space = course.spaces.find((s) => s.id === lastId) ?? course.spaces[0]
+    return resolveRoute(course, [space.id], find, (s) => lastChapters[s.id])!
+  }
+  const target = resolved ?? (menu ? undefined : fallback())
+  const [shownKey, setShownKey] = useState(() => {
+    const t = target ?? fallback()
+    return `${t.space.id}/${t.chapter.id}`
+  })
+  const [shownSpaceId, shownChapterId] = shownKey.split('/')
+  const shown = course.spaces.find((s) => s.id === shownSpaceId) ?? course.spaces[0]
+  const shownChapter = shown.chapters.find((c) => c.id === shownChapterId) ?? shown.chapters[0]
+  const goal = target ?? { space: shown, chapter: shownChapter, topic: undefined }
   const [visitedId, setVisitedId] = useState(lastId)
   useEffect(() => {
     if (menu) return
-    localStorage.setItem(lastKey, target.id)
-    setVisitedId(target.id)
-  }, [menu, lastKey, target.id])
-  const selected = routeTopic && target.id === shown.id ? topics.get(`${shown.id}/${routeTopic}`) : undefined
+    localStorage.setItem(lastKey, goal.space.id)
+    setVisitedId(goal.space.id)
+    setLastChapters((previous) => {
+      if (previous[goal.space.id] === goal.chapter.id) return previous
+      const next = { ...previous, [goal.space.id]: goal.chapter.id }
+      localStorage.setItem(chaptersKey, JSON.stringify(next))
+      return next
+    })
+  }, [menu, lastKey, chaptersKey, goal.space.id, goal.chapter.id])
+
+  const shownMap = useMemo(() => mapOf(course, shown, shownChapter, find), [course, shown, shownChapter, find])
+  const onScreen = goal.space.id === shown.id && goal.chapter.id === shownChapter.id
+  // The selected topic as this map places it, which for a linked topic is where the link puts it.
+  const selected = onScreen && goal.topic ? shownMap.topics.find((t) => t.id === goal.topic!.id) : undefined
 
   const camera: Camera = {
     x: useMotionValue(0),
@@ -63,20 +96,22 @@ export function Coursechart({ course, components, background: Background = Starf
   }
   const cameraRef = useRef(camera).current
   const warp = useMotionValue(0)
+  const fade = useMotionValue(1)
   const arriving = useMotionValue(false)
   const reducedMotion = useReducedMotion()
 
   // The jump accelerates out of the current space, switches spaces at full speed, and decelerates
   // into the next one. Both halves move forward: the old map flies past, the new one comes from afar.
+  const goalKey = `${goal.space.id}/${goal.chapter.id}`
   useEffect(() => {
-    if (target.id === shownId) {
+    if (goal.space.id === shown.id) {
       // Arrive, or settle back if the jump was cancelled before the switch.
       if (warp.get() === 0) return
       const settle = animate(warp, 0, { duration: 1.25, ease: [0.05, 0.6, 0.2, 1] })
       return () => settle.stop()
     }
     if (reducedMotion) {
-      setShownId(target.id)
+      setShownKey(goalKey)
       return
     }
     let live = true
@@ -85,13 +120,55 @@ export function Coursechart({ course, components, background: Background = Starf
     depart.then(() => {
       if (!live) return
       arriving.set(true)
-      setShownId(target.id)
+      fade.set(1)
+      setShownKey(goalKey)
     })
     return () => {
       live = false
       depart.stop()
     }
-  }, [target.id, shownId, warp, arriving, reducedMotion])
+  }, [goal.space.id, goalKey, shown.id, warp, arriving, fade, reducedMotion])
+
+  // Moving between chapters of one space pans the camera sideways in chapter order, so the map and the stars drift
+  // together, while the map fades. The next chapter then pans in from the other side. The warp is kept for spaces.
+  const arrival = useRef(0)
+  useEffect(() => {
+    if (goal.space.id !== shown.id || goal.chapter.id === shownChapter.id) return
+    const index = (id: string) => shown.chapters.findIndex((c) => c.id === id)
+    const dir = index(goal.chapter.id) > index(shownChapter.id) ? 1 : -1
+    if (reducedMotion) {
+      setShownKey(goalKey)
+      return
+    }
+    let live = true
+    const shift = (dir * cameraRef.width.get() * 0.4) / cameraRef.zoom.get()
+    const pan = animate(cameraRef.x, cameraRef.x.get() + shift, { duration: 0.3, ease: [0.55, 0, 0.9, 0.35] })
+    const out = animate(fade, 0, { duration: 0.25 })
+    pan.then(() => {
+      if (!live) return
+      arrival.current = dir
+      setShownKey(goalKey)
+    })
+    return () => {
+      live = false
+      pan.stop()
+      out.stop()
+      if (arrival.current === 0 && fade.get() < 1) animate(fade, 1, { duration: 0.2 })
+    }
+  }, [goal.space.id, goal.chapter.id, goalKey, shown, shownChapter.id, cameraRef, fade, reducedMotion])
+  // Runs after the new map has set the camera to its home.
+  useLayoutEffect(() => {
+    const dir = arrival.current
+    if (!dir) return
+    arrival.current = 0
+    if (!selected) {
+      const home = cameraRef.x.get()
+      cameraRef.x.set(home - (dir * cameraRef.width.get() * 0.4) / cameraRef.zoom.get())
+      animate(cameraRef.x, home, { duration: 0.55, ease: [0.16, 1, 0.3, 1] })
+    }
+    animate(fade, 1, { duration: 0.4 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownKey])
 
   const mapScale = useTransform(() => {
     const w = warp.get()
@@ -99,7 +176,7 @@ export function Coursechart({ course, components, background: Background = Starf
   })
   const mapOpacity = useTransform(() => {
     const w = warp.get()
-    return 1 - (arriving.get() ? smoothstep(0.1, 0.8, w) : smoothstep(0.25, 0.85, w))
+    return fade.get() * (1 - (arriving.get() ? smoothstep(0.1, 0.8, w) : smoothstep(0.25, 0.85, w)))
   })
 
   const root = useRef<HTMLDivElement>(null)
@@ -136,13 +213,13 @@ export function Coursechart({ course, components, background: Background = Starf
     location.hash = `#/${to}`
   }, [])
   const context: CoursechartContextValue = useMemo(
-    () => ({ course, topic: (id) => topics.get(id), go, stateOf, spaceId: shown.id }),
-    [course, topics, go, stateOf, shown.id],
+    () => ({ course, topic: find, go, stateOf, spaceId: shown.id }),
+    [course, find, go, stateOf, shown.id],
   )
   // The background shifts to the destination's colour during the warp; the map keeps its own.
-  const accent = target.accent ?? DEFAULT_ACCENT
+  const accent = goal.space.accent ?? DEFAULT_ACCENT
   const shownAccent = shown.accent ?? DEFAULT_ACCENT
-  const close = useCallback(() => go(shown.id), [go, shown.id])
+  const close = useCallback(() => go(`${shown.id}/${shownChapter.id}`), [go, shown.id, shownChapter.id])
 
   return (
     <MotionConfig reducedMotion="user">
@@ -154,12 +231,12 @@ export function Coursechart({ course, components, background: Background = Starf
             </div>
           )}
           <motion.div className="cc-map-layer" style={{ scale: mapScale, opacity: mapOpacity }}>
-            <SpaceMap key={shown.id} space={shown} camera={cameraRef} node={node} selected={selected} />
+            <SpaceMap key={shownKey} space={shown} chapter={shownChapter} map={shownMap} camera={cameraRef} node={node} selected={selected} />
           </motion.div>
-          <ChapterSidebar current={target} selected={selected} storageKey={`${storageKey}:sidebar`} />
+          <ChapterSidebar space={goal.space} chapter={goal.chapter} selected={goal.topic} storageKey={`${storageKey}:sidebar`} />
           <AnimatePresence mode="wait">
             {menu && <CourseMenu key="menu" lastSpaceId={visitedId} onClose={close} />}
-            {selected && <LessonView key={selected.id} topic={selected} components={components} onToggleComplete={toggle} onClose={close} />}
+            {selected && <LessonView key={selected.id} topic={topics.get(selected.id)!} chapter={shownChapter} components={components} onToggleComplete={toggle} onClose={close} />}
           </AnimatePresence>
           <div className="cc-hint">
             <span>{shown.tagline}</span>

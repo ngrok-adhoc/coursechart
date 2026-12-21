@@ -1,0 +1,9 @@
+title: Ecosystem
+icon: orbit
+group: further
+order: 10
+groups:
+  packaging: { title: Packaging, icon: anchor, color: "#8fd4ff" }
+  cncf: { title: The CNCF, icon: orbit, color: "#c39bff" }
+links:
+  - { topic: applying, position: [0, -220] }

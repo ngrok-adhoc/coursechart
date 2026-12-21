@@ -1,0 +1,8 @@
+title: The cluster
+icon: server
+group: foundations
+order: 1
+groups:
+  scheduling: { title: Scheduling, icon: magnet, color: "#f2b86b" }
+links:
+  - { topic: regional-clusters, position: [-150, 820] }

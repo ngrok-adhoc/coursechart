@@ -1,0 +1,126 @@
+---
+title: Volume permissions
+summary: Who owns the files in a volume, and mounting it read-only.
+kind: detail
+icon: file-lock
+builds_on: [volumes]
+related: [pod-security]
+position: [-150, 170]
+optional: true
+sources:
+  - title: Configure a Security Context for a Pod or Container
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+  - title: Volumes, read-only mounts
+    url: https://kubernetes.io/docs/concepts/storage/volumes/#read-only-mounts
+  - title: Volume types
+    url: https://kubernetes.io/docs/reference/storage/volume-types/
+  - title: Pod Security Standards
+    url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  - title: CSI driver support for fsGroup
+    url: https://kubernetes-csi.github.io/docs/support-fsgroup.html
+---
+
+A volume is a Linux directory, and ordinary Linux permissions apply to it. The process in the container has a user ID and some group IDs, the directory has an owner, a group and a mode, and the kernel compares them on every write. Kubernetes adds two levers: the pod's `securityContext`, which sets who the process runs as and which group owns the volume, and `readOnly`, which takes writes away entirely.
+
+The usual way this bites: you follow good practice and run the container as a non-root user, mount a brand new disk, and the app crashes with `Permission denied`. A fresh filesystem's top directory belongs to root with mode `755`, so only root can create files in it.
+
+<Figure title="Inside the container" caption="Change who the container runs as, set fsGroup, switch the volume, or mount it read-only. The terminal shows what the container sees.">
+  <VolumePermissions />
+</Figure>
+
+## Running as a user
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: app
+spec:
+  securityContext:          # applies to every container in the pod
+    runAsUser: 1000
+    runAsGroup: 3000
+    fsGroup: 2000
+  containers:
+    - name: app
+      image: app:3.2
+      volumeMounts:
+        - name: data
+          mountPath: /data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: app-data
+```
+
+| Field | Effect |
+|---|---|
+| `runAsUser` | The user ID of every process in the containers |
+| `runAsGroup` | Their primary group ID. Without it, the primary group is root (0) |
+| `fsGroup` | An extra group for every process, and the group that owns the pod's volumes |
+| `supplementalGroups` | More group IDs added to every process |
+
+Running as a non-root user is what the *restricted* <Term to="kubernetes/pod-security">Pod Security Standard</Term> profile requires, and it's worth doing everywhere. `fsGroup` is what makes it work with volumes.
+
+## What fsGroup does
+
+When a volume that supports ownership management is mounted, the kubelet walks it and, for every file and directory:
+
+- sets the group to the `fsGroup` ID,
+- adds group read and write permission,
+- sets the setgid bit on directories, so files created later inherit the group too.
+
+The process carries `fsGroup` as one of its groups, so it can now write. Inside the container it looks like this:
+
+```sh
+$ id
+uid=1000 gid=3000 groups=2000,3000
+$ ls -ld /data
+drwxrwsr-x 3 root 2000 4096 /data
+$ touch /data/hello && ls -ln /data/hello
+-rw-r--r-- 1 1000 2000 0 /data/hello
+```
+
+The `s` in `drwxrwsr-x` is the setgid bit. The new file belongs to user 1000 and group 2000, so any other pod running with the same `fsGroup` can read it later.
+
+## Large volumes start slowly
+
+Walking every file takes time. On a volume with millions of files, `fsGroup` can add minutes to every pod start. `fsGroupChangePolicy` controls the walk:
+
+```yaml
+securityContext:
+  fsGroup: 2000
+  fsGroupChangePolicy: OnRootMismatch
+```
+
+- `Always`, the default, changes ownership and permissions on every mount.
+- `OnRootMismatch` only does it when the top directory's owner and permissions don't match already. After the first mount, starts are quick.
+
+Some CSI drivers apply `fsGroup` themselves at mount time, which is faster still. Then `fsGroupChangePolicy` has no effect. `fsGroupChangePolicy` also has no effect on `emptyDir`, `configMap` and `secret` volumes.
+
+## Read-only mounts
+
+There are three ways a mount ends up read-only, and they mean different things:
+
+| How | Who it stops |
+|---|---|
+| `readOnly: true` on a container's `volumeMount` | That container. Others can mount the same volume read-write |
+| `readOnly: true` on the pod's `persistentVolumeClaim` volume | Every container in the pod |
+| A `configMap`, `secret`, `downwardAPI` or `projected` volume | Everyone, always |
+
+A read-only mount fails writes with `Read-only file system`, even for root. Read-only is also not automatically recursive: if another filesystem is mounted inside a read-only mount, as can happen with `hostPath`, that inner mount stays writable. Set `recursiveReadOnly: Enabled` on the `volumeMount` to cover it.
+
+```yaml
+volumeMounts:
+  - name: host-logs
+    mountPath: /logs
+    readOnly: true
+    recursiveReadOnly: Enabled
+```
+
+The access mode of a claim, such as `ReadOnlyMany`, doesn't make a mount read-only by itself. <Term to="kubernetes/access-modes">Access modes</Term> explains why.
+
+## When it still doesn't work
+
+- Some volumes ignore `fsGroup`. The kubelet never changes ownership on `hostPath` or `nfs` volumes, and each CSI driver declares whether its volumes get it through its `fsGroupPolicy`. The default only applies it to `ReadWriteOnce` volumes with a filesystem type, which leaves out most file shares. Fix the permissions on the host or the server, or run the process with a matching user or group.
+- The image expects a specific user. Many database images write as a fixed UID, such as 999. Set `runAsUser` to that UID, or set `fsGroup` to a group it belongs to.
+- As a last resort, an <Term to="kubernetes/init-containers">init container</Term> running as root can `chown` the directory before the app starts. It works anywhere, but it needs root, which a strict policy may forbid.

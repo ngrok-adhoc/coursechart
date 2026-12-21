@@ -1,0 +1,143 @@
+---
+title: kubectl tips
+summary: Selectors, waits, throwaway pods, permission checks and other habits that make kubectl faster.
+kind: detail
+icon: lightbulb
+builds_on: [kubectl]
+position: [-150, -160]
+optional: true
+sources:
+  - title: kubectl Quick Reference
+    url: https://kubernetes.io/docs/reference/kubectl/quick-reference/
+  - title: Field Selectors
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/
+  - title: kubectl wait
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/
+  - title: kubectl auth can-i
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/
+  - title: Extend kubectl with plugins
+    url: https://kubernetes.io/docs/tasks/extend-kubectl/kubectl-plugins/
+  - title: Well-Known Labels, Annotations and Taints
+    url: https://kubernetes.io/docs/reference/labels-annotations-taints/
+---
+
+These are the small things that experienced people type without thinking. They build on <Term to="kubernetes/kubectl">kubectl</Term>, which already covers completion, the `k` alias, output formats and kuberc, so set those up first. Pick the ones that fit how you work.
+
+## See more in one table
+
+The default table hides a lot. A few flags add exactly the columns you need:
+
+```sh
+kubectl get pods -o wide                 # node and pod IP
+kubectl get pods --show-labels           # every label
+kubectl get pods -L app,version          # chosen labels as columns
+kubectl get pods -w                      # keep printing changes as they happen
+kubectl get deploy,svc,ing -l app=web    # several types, one selector
+```
+
+`kubectl get all` looks like it lists everything in a namespace, but it only covers common workload types and Services. ConfigMaps, Secrets, Ingresses and PersistentVolumeClaims aren't in it. To really see everything, ask for every listable type:
+
+```sh
+kubectl api-resources --verbs=list --namespaced -o name \
+  | xargs -n 1 kubectl get --show-kind --ignore-not-found -n shop
+```
+
+## Filter by fields, not just labels
+
+Label selectors (`-l`) filter on labels you set. **Field selectors** filter on a few fields of the object itself, and the server applies them, so they work on large clusters too:
+
+```sh
+kubectl get pods -A --field-selector status.phase!=Running        # everything that isn't running
+kubectl get pods -A --field-selector spec.nodeName=node-b          # what's on one node
+kubectl delete pods --field-selector status.phase=Failed           # clean up failed pods
+kubectl get events --field-selector type=Warning                   # only warnings
+```
+
+Each type supports only some fields. Every type supports `metadata.name` and `metadata.namespace`, and pods add fields such as `status.phase` and `spec.nodeName`. Label selectors can also do sets and existence checks:
+
+```sh
+kubectl get pods -l 'app in (web,api),tier!=canary'
+kubectl get nodes -l '!node-role.kubernetes.io/control-plane'     # worker nodes only
+```
+
+## Wait instead of polling
+
+Scripts often loop over `kubectl get` until something is ready. `kubectl wait` does that for you and fails after a timeout:
+
+```sh
+kubectl wait --for=condition=Ready pod -l app=web --timeout=2m
+kubectl wait --for=condition=Complete job/migrate --timeout=10m
+kubectl wait --for=delete pod/web-7d9f-x2k4q --timeout=60s
+kubectl wait --for=create secret/db-credentials --timeout=30s
+kubectl wait --for=jsonpath='{.status.loadBalancer.ingress}' service/web
+```
+
+For Deployments, `kubectl rollout status deploy/web` is better still: it follows the rollout, prints progress and exits non-zero if the rollout stalls. <Term to="kubernetes/conditions">Status and conditions</Term> explains what each condition means.
+
+## Throwaway pods
+
+When you need to test something from inside the cluster, run a pod that deletes itself when you exit:
+
+```sh
+kubectl run tmp --rm -it --restart=Never --image=busybox:1.36 -- sh
+kubectl run probe --rm -i --restart=Never --image=busybox:1.36 -- wget -qO- http://web.shop/healthz
+```
+
+`--rm` deletes the pod afterwards and `--restart=Never` makes it a bare pod. Inside, DNS, NetworkPolicies and Service IPs behave exactly as they do for your app. For deeper network work, an image with `dig`, `tcpdump` and friends saves installing them each time.
+
+To run a CronJob now, without waiting for its schedule, create a Job from its template:
+
+```sh
+kubectl create job nightly-manual --from=cronjob/nightly
+```
+
+## Check permissions before you need them
+
+`kubectl auth can-i` asks the API server whether a request would be allowed, without making it. With `--as` you can check on behalf of someone else, which is the quickest way to debug a service account's <Term to="kubernetes/rbac">RBAC</Term>:
+
+```sh
+kubectl auth whoami                                       # who the API server thinks you are
+kubectl auth can-i create deployments -n shop
+kubectl auth can-i --list -n shop                         # everything you may do there
+kubectl auth can-i get secrets -n shop --as=system:serviceaccount:shop:web
+```
+
+`--as` is impersonation, which needs its own permission. Cluster admins usually have it.
+
+## Read Secrets and small values cleanly
+
+JSONPath prints a single field with no extra formatting, which makes it easy to pipe into other tools. Secret values are base64-encoded, so decode them on the way out:
+
+```sh
+kubectl get secret db -o jsonpath='{.data.password}' | base64 -d
+kubectl get secret db -o go-template='{{range $k, $v := .data}}{{$k}}={{$v | base64decode}}{{"\n"}}{{end}}'
+kubectl get configmap web-config -o jsonpath='{.data.config\.yaml}'     # escape dots in keys
+```
+
+## Know where you are
+
+Most expensive mistakes with kubectl are the right command in the wrong cluster or namespace. A few habits prevent them:
+
+- Show the current context in your shell prompt, and use `kubectl config set-context --current --namespace=shop` instead of typing `-n` everywhere. <Term to="kubernetes/contexts">Contexts</Term> covers both.
+- For one-off commands against production, pass `--context prod` explicitly, so the command says where it goes.
+- Run `kubectl diff` before `apply`, and add `--dry-run=server` before risky changes.
+- Set `kubectl.kubernetes.io/default-container` on multi-container pods, so `logs` and `exec` pick the right container without `-c`.
+
+## Extend kubectl
+
+Any program on your `PATH` named `kubectl-something` becomes `kubectl something`. That's the whole plugin system, and `kubectl plugin list` shows what you have. Krew, a plugin manager maintained by a Kubernetes SIG, installs community plugins such as `ctx` and `ns` for switching contexts and namespaces, or `neat` for stripping server-filled fields from YAML output.
+
+```sh
+kubectl krew install ctx ns neat
+kubectl get deploy web -o yaml | kubectl neat
+```
+
+When you spend all day in one cluster, a terminal or desktop UI can be faster than any command. <Term to="kubernetes/cluster-uis">Cluster UIs</Term> such as k9s and Lens show the same API objects, live.
+
+## Key takeaways
+
+- `-L`, `--show-labels`, `-o wide` and `-w` add the columns and updates you need. `kubectl get all` isn't all.
+- Field selectors filter on fields like `status.phase` and `spec.nodeName`, on the server.
+- `kubectl wait` and `rollout status` replace polling loops in scripts.
+- `kubectl run --rm -it --restart=Never` gives you a throwaway pod inside the cluster.
+- `kubectl auth can-i`, with `--as`, answers permission questions without trial and error.

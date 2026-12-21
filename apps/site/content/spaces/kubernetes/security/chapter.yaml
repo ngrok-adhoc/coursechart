@@ -1,0 +1,6 @@
+title: Security
+icon: shield-check
+group: running
+order: 8
+links:
+  - { topic: namespaces, position: [0, -220] }

@@ -97,7 +97,7 @@ describe('buildCourse', () => {
     expect(problems.join('\n')).toContain('kubernetes has no nope.mdx')
     expect(problems.join('\n')).toContain('g.mdx: "a" is in both builds_on and related')
     expect(problems.join('\n')).toContain('g.mdx: related "gone", but kubernetes has no gone.mdx')
-    expect(problems.join('\n')).toContain('builds_on "networking/dns", but builds_on only lists topics in the same space')
+    expect(problems.join('\n')).toContain('c.mdx: builds_on "networking/dns", but no topic has that id')
     expect(problems.join('\n')).toContain('<Term to="networking/dns"> points to a topic that does not exist')
     expect(problems.join('\n')).toContain('builds_on cycle kubernetes/a → kubernetes/b → kubernetes/a')
     expect(problems.join('\n')).toMatch(/d\.mdx: .*build_on/)
@@ -135,7 +135,7 @@ describe('buildCourse', () => {
       icons,
     )
     const [space] = course.spaces
-    expect(space.groups).toEqual([
+    expect(space.chapters[0].groups).toEqual([
       { id: 'workloads', title: 'Workloads', icon: '<svg>activity</svg>', color: '#6aa8ff', parent: undefined },
       { id: 'pods', title: 'Pods', icon: '<svg>activity</svg>', color: '#6aa8ff', parent: 'workloads' },
     ])
@@ -180,5 +180,102 @@ describe('buildCourse', () => {
     expect(problems).toMatch(/y\.mdx: kind: /)
     expect(problems).not.toContain('group used has no topics')
     expect(problems).not.toContain('group orphan has no topics')
+  })
+
+  const chapter = (space: string, id: string, meta: object | undefined, topics: TopicSource[]) => ({
+    id,
+    file: `spaces/${space}/${id}/chapter.yaml`,
+    meta,
+    topics: topics.map((t) => ({ ...t, file: `spaces/${space}/${id}/${t.key}.mdx` })),
+  })
+
+  it('splits a space into chapters without changing topic ids, and links topics across chapters and spaces', () => {
+    const course = buildCourse({
+      file: 'course.yaml',
+      meta: {},
+      spaces: [
+        {
+          id: 'kubernetes',
+          file: 'spaces/kubernetes/space.yaml',
+          meta: { title: 'Kubernetes', chapter_groups: { core: { title: 'Core' } } },
+          topics: [],
+          chapters: [
+            chapter('kubernetes', 'storage', { title: 'Storage', group: 'core', order: 2, links: [{ topic: 'pods', position: [-200, 0] }] }, [
+              topic('kubernetes', 'volumes', { title: 'Volumes', builds_on: ['pods'], related: ['networking/dns'], position: [0, 0] }, 'See <Term to="kubernetes/pods">pods</Term>.'),
+            ]),
+            chapter('kubernetes', 'workloads', { title: 'Workloads', group: 'core', order: 1, groups: { p: { title: 'P' } } }, [
+              topic('kubernetes', 'pods', { title: 'Pods', group: 'p', position: [0, 0] }),
+            ]),
+            chapter(
+              'kubernetes',
+              'start',
+              {
+                title: 'Start',
+                route: true,
+                links: [
+                  { topic: 'pods', position: [0, 0], label: 'Run something' },
+                  { topic: 'networking/dns', position: [200, 0] },
+                ],
+              },
+              [],
+            ),
+          ],
+        },
+        { id: 'networking', file: 'spaces/networking/space.yaml', meta: { title: 'Networking' }, topics: [topic('networking', 'dns', { title: 'DNS', position: [0, 0] })] },
+      ],
+    })
+    const [kubernetes, networking] = course.spaces
+    expect(kubernetes.chapterGroups).toEqual([{ id: 'core', title: 'Core' }])
+    expect(kubernetes.chapters.map((c) => [c.id, c.topics])).toEqual([
+      ['start', []],
+      ['workloads', ['kubernetes/pods']],
+      ['storage', ['kubernetes/volumes']],
+    ])
+    expect(kubernetes.topics.find((t) => t.id === 'kubernetes/volumes')).toMatchObject({ chapter: 'storage', buildsOn: ['kubernetes/pods'], related: ['networking/dns'] })
+    expect(networking.topics[0].related).toEqual(['kubernetes/volumes'])
+    expect(kubernetes.chapters[0]).toMatchObject({
+      route: true,
+      links: [
+        { topic: 'kubernetes/pods', position: { x: 0, y: 0 }, label: 'Run something' },
+        { topic: 'networking/dns', position: { x: 200, y: 0 } },
+      ],
+    })
+    // A space without chapter folders is one chapter named after it.
+    expect(networking.chapters).toMatchObject([{ id: 'networking', title: 'Networking', topics: ['networking/dns'], links: [], route: false }])
+  })
+
+  it('reports chapter problems', () => {
+    const problems = problemsOf({
+      file: 'course.yaml',
+      meta: {},
+      spaces: [
+        {
+          id: 'kubernetes',
+          file: 'spaces/kubernetes/space.yaml',
+          meta: { title: 'Kubernetes', groups: { old: { title: 'Old' } } },
+          topics: [topic('kubernetes', 'loose', { title: 'Loose', position: [0, 0] })],
+          chapters: [
+            chapter('kubernetes', 'pods', { title: 'Pods', group: 'nope', links: [{ topic: 'gone', position: [0, 0] }, { topic: 'jobs', position: [0, 0] }] }, [
+              topic('kubernetes', 'jobs', { title: 'Jobs', position: [0, 0] }),
+              topic('kubernetes', 'dup', { title: 'Dup', position: [0, 0] }),
+            ]),
+            chapter('kubernetes', 'more', { title: 'More', route: true, links: [{ topic: 'jobs', position: [0, 0] }] }, [
+              topic('kubernetes', 'pods', { title: 'Pods', position: [0, 0] }),
+              topic('kubernetes', 'dup', { title: 'Dup again', position: [0, 0] }),
+            ]),
+            chapter('kubernetes', 'empty', undefined, [topic('kubernetes', 'x', { title: 'X', position: [0, 0] })]),
+          ],
+        },
+      ],
+    }).join('\n')
+    expect(problems).toContain('loose.mdx: kubernetes has chapters, so move this topic into a chapter folder')
+    expect(problems).toContain('groups belong in each chapter\'s chapter.yaml')
+    expect(problems).toContain('pods/chapter.yaml: group "nope", but spaces/kubernetes/space.yaml has no chapter_groups entry nope')
+    expect(problems).toContain('pods/chapter.yaml: links "kubernetes/gone", but no topic has that id')
+    expect(problems).toContain('pods/chapter.yaml: links "kubernetes/jobs", which already lives in this chapter')
+    expect(problems).toContain('more/chapter.yaml: a route needs at least two links')
+    expect(problems).toContain('more/dup.mdx: spaces/kubernetes/pods/dup.mdx has the same file name')
+    expect(problems).toContain('a chapter is also called pods')
+    expect(problems).toContain('spaces/kubernetes/empty/chapter.yaml is missing')
   })
 })
