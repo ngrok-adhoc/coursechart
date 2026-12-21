@@ -1,0 +1,169 @@
+---
+title: Service ports
+summary: How port, targetPort and nodePort fit together, and numbered vs named ports.
+kind: topic
+icon: plug
+builds_on: [services]
+position: [-150, 200]
+sources:
+  - title: Service
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
+  - title: Service API reference
+    url: https://kubernetes.io/docs/reference/kubernetes-api/service-resources/service-v1/
+  - title: Pod API reference
+    url: https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/
+  - title: EndpointSlices
+    url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+  - title: Using Source IP
+    url: https://kubernetes.io/docs/tutorials/services/source-ip/
+  - title: Ingress
+    url: https://kubernetes.io/docs/concepts/services-networking/ingress/
+---
+
+One request to a <Term to="kubernetes/services">Service</Term> can pass through four port numbers before it reaches your app, and each one is set by a different field in a different object. Mixing them up is the most common reason a Service that looks right refuses every connection.
+
+## Four fields along one path
+
+Follow a request from outside the cluster into a container. It arrives at a node on the **nodePort**, is sent on as if it had come to the Service's **port**, lands on the pod at the **targetPort**, and is accepted by the app listening on its **containerPort**.
+
+<Figure title="Four ports, one request" caption="Pick a field to see where it sits on the path and which line of YAML sets it. The lines in the YAML are clickable too.">
+  <PortChain />
+</Figure>
+
+| Field | Set on | What it does |
+|---|---|---|
+| `nodePort` | Service | A port every node opens for the Service. Only `NodePort` and `LoadBalancer` Services have one. |
+| `port` | Service | The port clients use with the Service's name or cluster IP. Required. |
+| `targetPort` | Service | The port on each pod that gets the traffic. A number or a port name. Defaults to `port`. |
+| `containerPort` | Pod | The port a container listens on, with an optional name. |
+
+A few details trip people up:
+
+- **`port` and `targetPort` are independent.** Clients can call `web:80` while the pods listen on `8080`. If you leave `targetPort` out, it equals `port`, which is only right when the app really listens there.
+- **`containerPort` doesn't open anything.** The app decides what it listens on. Listing a port documents it, and leaving one out doesn't block it: any port the app listens on is reachable on the pod's IP. What the field does add is a *name* that other objects can refer to.
+- **`nodePort` comes from a fixed range**, 30000–32767 by default. Kubernetes picks a free one unless you set it, and then creating the Service fails if your number is taken or out of range.
+- **Every port is TCP unless you say otherwise.** Set `protocol: UDP` or `SCTP` on both the Service port and the container port when you need them.
+
+## Naming ports
+
+Both sides can name their ports. A Service with more than one port *must* name each one, so the ports can't be confused:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http       # a name, looked up in each pod
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+```
+
+And the pods name theirs:
+
+```yaml
+containers:
+  - name: web
+    image: example.com/web:1.0
+    ports:
+      - name: http
+        containerPort: 8080
+      - name: metrics
+        containerPort: 9100
+```
+
+When `targetPort` is a string, Kubernetes doesn't treat it as a number. For each pod behind the Service, it finds the container port with that name and uses *that pod's* number. The Service above sends `web:80` to port `8080` and `web:9090` to port `9100`, but the Service file never says so.
+
+Container port names have tight rules: at most 15 characters, only lowercase letters, digits and hyphens, at least one letter, and no hyphen at the start, at the end or next to another. Each name must be unique within the pod. Service port names are DNS labels, so `web` and `123-abc` are fine and `123_abc` and `-web` are not.
+
+## Numbered vs named
+
+With a numbered `targetPort`, the Service and the pods have to agree on a number, and that agreement lives in two files. Change the port in the app and the Deployment, forget the Service, and every request is refused. Worse, during a rollout old and new pods run side by side, and a single number can only be right for one of them.
+
+A named `targetPort` moves the number into the pod, the one place that knows it. Old pods say `http` is `8080`, new pods say it is `9090`, and the Service sends each pod's traffic to its own number. Nothing else needs to change, and the rollout is safe at every step.
+
+<Figure title="Rolling out a new port" caption="Version 2 of the app listens on 9090 instead of 8080. Roll it out with a numbered targetPort, then switch to the named one, and roll back and forth. Mid-rollout, the named port splits the endpoints into one EndpointSlice per port number.">
+  <ServicePorts />
+</Figure>
+
+You can see the lookup in the EndpointSlices. Each slice holds one set of ports, so while old and new pods use different numbers for `http`, the Service has two slices, one per number, and kube-proxy sends each connection to the right port for the pod it picks.
+
+Named ports help in other places too. Readiness and liveness probes accept a port name, so the probe follows the app to its new port with no extra edit. And cluster DNS publishes an SRV record for each named Service port, so a client can look up `_http._tcp.web.shop` and get back the port number along with the name. <Term to="kubernetes/cluster-dns">Cluster DNS</Term> shows how.
+
+Names also say what a port is *for*: `metrics` tells a reader more than `9100`.
+
+## From 443 to 8080
+
+The four fields cover one Service. A request from the internet usually crosses two: the Service in front of an <Term to="kubernetes/ingress">ingress controller</Term>, and the Service of the app behind it. Every hop that rewrites a port can rewrite an address too, and that's where the client's IP address gets lost.
+
+<Figure title="One request, end to end" caption="Send a request from a browser to a container on 8080, or click a hop. Each hop shows the packet as it arrives and leaves, with what changed highlighted, and the YAML that set it. Then switch externalTrafficPolicy to Local.">
+  <PortPath />
+</Figure>
+
+| Hop | Listens on | Sends to | Set by |
+|---|---|---|---|
+| Load balancer | `443` | a node, on `31443` | `port` and `nodePort` of the controller's Service |
+| Node | `31443` | a controller pod, on `8443` | `targetPort` of the same Service |
+| Ingress controller | `8443`, and ends TLS | `web`, on `80` | the Ingress backend's `port.number` |
+| Service `web` | `80` | a web pod, on `8080` | `port` and `targetPort` |
+| Container | `8080` | | `containerPort`, and the app |
+
+Two hops change the request more than the port. The ingress controller ends TLS and starts a new, plain HTTP connection, so from there on the source address is the controller pod's. And the node port rewrites the source too, by default.
+
+### Where the client's address goes
+
+With the default `externalTrafficPolicy: Cluster`, any node accepts traffic on the node port and may forward it to a pod on another node. To make the reply come back the same way, kube-proxy replaces the source address with the node's own. The controller sees the node's address, and so does every hop after it. Traffic to a `ClusterIP`, by contrast, keeps its source address.
+
+`externalTrafficPolicy: Local` keeps the client's address. kube-proxy then only sends traffic to pods on the node that received it, and drops it on nodes without one. Kubernetes gives the Service a `healthCheckNodePort`, and the cloud load balancer health-checks it so it only uses nodes that run a pod. The cost is balance: a node with one pod gets as much traffic as a node with three.
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app: edge-controller
+  ports:
+    - port: 443
+      targetPort: 8443
+```
+
+Even then, the app behind the ingress sees the controller as its client. Proxies pass the original address along in the `X-Forwarded-For` header, and load balancers that proxy connections instead of forwarding packets lose it too, so they offer the same header or the PROXY protocol. Only trust these headers when they come from your own proxy, because any client can send them.
+
+## When a port is wrong
+
+A wrong port rarely shows as an error in the Service itself. The Service exists, has endpoints, and gets a cluster IP; connections just fail. Check the chain from the outside in:
+
+```sh
+kubectl get service web            # PORT(S) shows port, and nodePort if any: 80:31080/TCP
+kubectl describe service web       # TargetPort, and the Endpoints with the ports they resolved to
+kubectl get pod web-6c9f-x2k4q -o jsonpath='{.spec.containers[*].ports}'
+```
+
+If `describe` shows endpoints on a port the app doesn't listen on, fix `targetPort` or the container port's name. A named `targetPort` must match the container port's name exactly, so compare the spelling on both sides.
+
+To test the Service without the rest of the network in the way, forward a local port to it and call it from your machine:
+
+```sh
+kubectl port-forward service/web 8080:80
+curl http://localhost:8080
+```
+
+## Key takeaways
+
+- `nodePort` is on every node, `port` is on the Service, `targetPort` is on each pod, and `containerPort` documents and names what the app listens on.
+- `targetPort` defaults to `port`. Set it whenever your app listens somewhere else.
+- A Service with several ports must name them all.
+- Point `targetPort` at a name, and each pod supplies its own number. Port changes and mixed rollouts then just work.
+- From the internet, a request crosses the node port, the ingress and the app's Service, and each can change the port. The client's address survives the node port only with `externalTrafficPolicy: Local`, and reaches the app only in `X-Forwarded-For`.

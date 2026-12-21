@@ -1,0 +1,21 @@
+---
+title: Init containers
+summary: Containers that run to completion before a pod's main containers start.
+kind: detail
+icon: rotate-ccw
+builds_on: [pods]
+group: pods
+position: [-150, -10]
+optional: true
+---
+
+An **init container** runs before the app containers in a pod, one at a time, and each must exit successfully before the next starts.
+
+Use them to wait for a dependency, run a migration, or fetch config into a shared volume:
+
+```yaml
+initContainers:
+  - name: wait-for-db
+    image: busybox
+    command: ['sh', '-c', 'until nc -z db 5432; do sleep 1; done']
+```

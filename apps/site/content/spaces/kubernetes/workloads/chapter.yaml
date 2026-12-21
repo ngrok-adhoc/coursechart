@@ -1,0 +1,6 @@
+title: Workloads
+icon: activity
+group: foundations
+order: 3
+groups:
+  pods: { title: Pods, icon: box, color: "#8fb8ff" }

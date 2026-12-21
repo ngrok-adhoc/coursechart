@@ -1,0 +1,7 @@
+title: Storage
+icon: hard-drive
+group: running
+order: 7
+links:
+  - { topic: pods, position: [0, -220] }
+  - { topic: statefulsets, position: [150, 170] }

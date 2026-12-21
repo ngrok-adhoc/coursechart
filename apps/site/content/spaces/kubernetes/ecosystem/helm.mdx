@@ -1,0 +1,216 @@
+---
+title: Helm
+summary: Package an app as a chart and install it with your own values.
+kind: landmark
+icon: anchor
+builds_on: [applying]
+related: [deployments]
+group: packaging
+position: [-150, 0]
+sources:
+  - title: Introduction to Helm
+    url: https://helm.sh/docs/intro/introduction/
+  - title: Using Helm
+    url: https://helm.sh/docs/intro/using_helm/
+  - title: Charts
+    url: https://helm.sh/docs/topics/charts/
+  - title: Values Files
+    url: https://helm.sh/docs/chart_template_guide/values_files/
+  - title: Chart Hooks
+    url: https://helm.sh/docs/topics/charts_hooks/
+  - title: Use OCI-based registries
+    url: https://helm.sh/docs/topics/registries/
+  - title: Advanced Helm Techniques (post rendering, storage backends)
+    url: https://helm.sh/docs/topics/advanced/
+  - title: Custom Resource Definitions best practices
+    url: https://helm.sh/docs/chart_best_practices/custom_resource_definitions/
+  - title: Helm 4 Overview
+    url: https://helm.sh/docs/overview/
+  - title: Helm 4 Released
+    url: https://helm.sh/blog/helm-4-released/
+  - title: Helm 3 End of Life
+    url: https://helm.sh/blog/helm-v3-end-of-life/
+  - title: helm upgrade
+    url: https://helm.sh/docs/helm/helm_upgrade/
+  - title: Artifact Hub
+    url: https://artifacthub.io/
+---
+
+A real app is never one manifest. A web service might need a Deployment, a Service, an Ingress, a ConfigMap, a ServiceAccount, a HorizontalPodAutoscaler and a PodDisruptionBudget, all with matching names and labels. Install a database or a monitoring stack and it's dozens of objects. Copy those files for each environment and they drift apart, and every new version means editing all of them by hand.
+
+**Helm** is the package manager for Kubernetes. It bundles those manifests into a **chart**, lets you change what varies through **values**, and tracks each install in the cluster as a **release** you can upgrade and roll back. It's how most open source software for Kubernetes is distributed: cert-manager, ingress controllers, Prometheus, Argo CD and thousands more publish a chart.
+
+Three words carry the whole model:
+
+| Term | What it is | Analogy |
+|---|---|---|
+| Chart | A package: templates for Kubernetes manifests, plus default values | A `.deb` or Homebrew formula |
+| Repository | A place to publish and download charts, either an HTTP index or an OCI registry | An apt repo or a container registry |
+| Release | One installed copy of a chart in a cluster, with its own name and history | An installed package |
+
+Install the same chart twice with different names and you get two independent releases.
+
+## A chart is templates plus values
+
+A chart is a directory:
+
+```
+web/
+  Chart.yaml           # name, version, appVersion, dependencies
+  values.yaml          # default values
+  values.schema.json   # optional: JSON Schema the values must match
+  templates/           # manifests written as Go templates
+    deployment.yaml
+    service.yaml
+    _helpers.tpl       # named snippets the templates share
+    NOTES.txt          # printed after install
+  charts/              # dependencies, unpacked
+  crds/                # CustomResourceDefinitions, applied as-is
+```
+
+`Chart.yaml` names the chart and versions two things separately: `version` is the chart's own version, and `appVersion` is the version of the software inside it.
+
+```yaml
+apiVersion: v2          # v2 charts need Helm 3 or newer
+name: web
+version: 0.3.0          # the chart, bumped when templates change
+appVersion: "1.4.0"     # the app it deploys
+```
+
+Templates are ordinary manifests with Go template expressions in them. Helm renders every file in `templates/` with the merged values, plus built-in objects such as `.Release.Name`, `.Chart.AppVersion` and `.Capabilities.KubeVersion`. Helm has over 60 template functions, most of them from the Sprig library, such as `default`, `quote`, `toYaml` and `required`:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  template:
+    spec:
+      containers:
+        - name: web
+          image: "ghcr.io/acme/web:{{ .Values.image.tag | default .Chart.AppVersion }}"
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+# ...
+{{- end }}
+```
+
+Values come in layers. The chart's `values.yaml` holds the defaults. Each `-f` file you pass is merged on top, later files winning, and each `--set` on the command line wins over the files. Values a chart doesn't use do nothing, and a chart can declare a schema so a typo fails the install instead of being ignored.
+
+<Figure title="From values to manifests" caption="Turn the values layers on and off and watch each value in the output change colour to show where it came from. Switch to templates/ to see the expressions behind them. With ingress.enabled false, the whole Ingress drops out.">
+  <HelmRender />
+</Figure>
+
+`helm template` renders a chart locally without touching a cluster, which is the quickest way to check what a set of values produces:
+
+```sh
+helm template web ./web -f prod.yaml --set image.tag=1.4.2
+helm show values oci://ghcr.io/acme/charts/web    # every value a chart accepts, with comments
+```
+
+## Installing, upgrading and rolling back
+
+You install a chart from a repository, an OCI registry, a `.tgz` or a local directory:
+
+```sh
+helm repo add jetstack https://charts.jetstack.io
+helm install cert-manager jetstack/cert-manager --namespace cert-manager --create-namespace \
+  --set crds.enabled=true
+
+helm install web oci://ghcr.io/acme/charts/web --version 0.3.0 -f prod.yaml
+```
+
+Helm renders the templates, sends the objects to the API server, and records the result as **revision 1** of the release. Every later `helm upgrade` or `helm rollback` adds a revision. Helm stores each revision in a Secret in the release's namespace, named `sh.helm.release.v1.<release>.v<revision>`, holding the chart, the values and the rendered manifest. That record is how Helm knows what it installed, so it can work out what to change or delete next time.
+
+```sh
+helm upgrade web oci://ghcr.io/acme/charts/web --version 0.3.1 -f prod.yaml
+helm upgrade --install web ...   # install if missing, upgrade if present: handy in CI
+helm history web
+helm rollback web 2              # back to revision 2, recorded as a new revision
+helm uninstall web
+```
+
+A rollback doesn't rewind history. It takes an old revision's manifest, applies it again, and records the result as a new revision with the description `Rollback to 2`. A failed upgrade stays in the history as `failed`.
+
+<Figure title="A release's history" caption="Install, upgrade a few times, then upgrade with a typo in the image tag. The failed revision leaves pods in ImagePullBackOff until you roll back, which adds a new revision. Each revision is a Secret in the namespace.">
+  <HelmHistory />
+</Figure>
+
+A few flags change how an install or upgrade behaves:
+
+| Flag | What it does |
+|---|---|
+| `--wait` | Waits until the release's pods, Deployments, Services and other resources are ready before calling it a success |
+| `--timeout 5m` | How long `--wait` and hooks may take before the release is marked `failed` |
+| `--rollback-on-failure` | Rolls back automatically if the upgrade fails. Helm 3 called it `--atomic` |
+| `--history-max 10` | How many revisions to keep. Older Secrets are deleted |
+| `--dry-run=server` | Renders and validates against the API server without changing anything |
+
+Uninstall deletes the release's objects and its history. Two kinds of object survive on purpose: anything annotated `helm.sh/resource-policy: keep`, and the CRDs a chart installed from its `crds/` directory, which Helm never upgrades or deletes because deleting a CRD deletes every object of that kind. See <Term to="kubernetes/custom-resources">Custom resources</Term>.
+
+## Hooks and dependencies
+
+Charts can run work at points in a release's life with **hooks**: ordinary templates, often Jobs, annotated with when to run them:
+
+```yaml
+metadata:
+  annotations:
+    "helm.sh/hook": pre-upgrade          # also pre-install, post-install, pre-delete, ...
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": hook-succeeded
+```
+
+A database migration Job as a `pre-upgrade` hook runs before the new Deployment rolls out, and a failed hook fails the upgrade.
+
+A chart can depend on other charts, listed in `Chart.yaml`. `helm dependency update` downloads them into `charts/`. The parent passes values down under the dependency's name, and `global` values reach every chart:
+
+```yaml
+dependencies:
+  - name: postgres
+    version: 2.x.x
+    repository: oci://ghcr.io/acme/charts
+    condition: postgres.enabled       # let users switch it off
+```
+
+## Finding and publishing charts
+
+Artifact Hub is the CNCF's search engine for charts and other packages. `helm search hub nginx` queries it, and each entry links to the chart's repository, its values and its security report.
+
+Charts are published in one of two ways. The older is a **chart repository**: any web server hosting packaged `.tgz` files and an `index.yaml`. The newer is an **OCI registry**, the same kind of registry that stores container images, so charts get the same authentication, replication and immutable digests:
+
+```sh
+helm package ./web                                 # web-0.3.0.tgz
+helm push web-0.3.0.tgz oci://ghcr.io/acme/charts
+helm install web oci://ghcr.io/acme/charts/web@sha256:4c1e…   # pin the exact chart by digest
+```
+
+## Helm 4
+
+Helm 4.0 shipped in November 2025, the first major version in six years. Charts barely changed: `apiVersion: v2` charts keep working. The differences are in how Helm talks to the cluster:
+
+- **Server-side apply** is the default for new installs. The API server merges the changes and records which tool owns each field, so if an autoscaler owns `replicas` or someone edited a field by hand, Helm reports a conflict instead of silently overwriting it. Upgrades of releases created by Helm 3 keep using the old client-side merge until you pass `--server-side`.
+- `--wait` watches resources with kstatus, the same readiness rules other tools use.
+- Post-renderers, which change rendered manifests before they're applied, are now plugins, and plugins can be WebAssembly modules.
+
+Helm 3 gets security fixes until February 10, 2027, and nothing after that, so plan the move to Helm 4 now.
+
+## When Helm fits, and when it hurts
+
+Helm shines when you consume software you didn't write. Somebody else maintains the templates, you read their `values.yaml`, set a dozen values and get updates with `helm upgrade`. It's also a good fit for shipping your own app to many teams or customers who each need different settings.
+
+Helm's costs show when you write charts. Templates are text, not YAML, so indentation becomes a template concern: `{{ toYaml .Values.resources | nindent 12 }}` is in almost every chart. Every field someone might want to change has to be exposed as a value, which makes `values.yaml` grow into a second API that mirrors the Kubernetes one. And the rendered output is only visible when you render it. <Term to="kubernetes/kustomize">Kustomize</Term> takes the opposite approach: plain YAML, changed with patches. Many teams use both, installing third-party charts with Helm and patching their own manifests with Kustomize.
+
+Helm also isn't a deployment loop. It changes the cluster when someone runs it. Tools such as <Term to="kubernetes/gitops">Argo CD and Flux</Term> run inside the cluster and keep charts in sync with Git, using Helm to render them.
+
+## Key takeaways
+
+- A chart is templates plus default values. A release is one installed copy, with a numbered history of revisions.
+- Values layer: chart defaults, then `-f` files, then `--set`. Use `helm template` to see what they produce.
+- Upgrades and rollbacks each add a revision, stored as a Secret in the namespace. A rollback re-applies an old revision; it doesn't rewrite history.
+- Helm doesn't upgrade or delete CRDs from `crds/`, and anything marked `helm.sh/resource-policy: keep` survives uninstall.
+- Publish charts to an OCI registry. Find other people's on Artifact Hub.
+- Helm 4 uses server-side apply for new releases, so conflicting writers show up as errors instead of silent overwrites.

@@ -1,0 +1,192 @@
+---
+title: GitOps
+summary: Let Argo CD or Flux keep the cluster in sync with a Git repository.
+kind: topic
+icon: git-merge
+builds_on: [helm, kustomize]
+related: [reconcile, secret-stores]
+group: packaging
+position: [0, 220]
+sources:
+  - title: OpenGitOps principles
+    url: https://opengitops.dev/
+  - title: Argo CD core concepts
+    url: https://argo-cd.readthedocs.io/en/stable/core_concepts/
+  - title: Argo CD declarative setup
+    url: https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/
+  - title: Argo CD automated sync policy
+    url: https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/
+  - title: Argo CD and Helm
+    url: https://argo-cd.readthedocs.io/en/stable/user-guide/helm/
+  - title: Flux components
+    url: https://fluxcd.io/flux/components/
+  - title: Flux Kustomization
+    url: https://fluxcd.io/flux/components/kustomize/kustomizations/
+  - title: Flux HelmRelease
+    url: https://fluxcd.io/flux/components/helm/helmreleases/
+  - title: Argo on CNCF
+    url: https://www.cncf.io/projects/argo/
+  - title: Flux on CNCF
+    url: https://www.cncf.io/projects/flux/
+---
+
+With <Term to="kubernetes/helm">Helm</Term> or <Term to="kubernetes/kustomize">Kustomize</Term> you can describe every environment in files. Someone still has to run `helm upgrade` or `kubectl apply`, and that someone might be a CI job holding admin credentials to production, a teammate applying from a laptop, or nobody when they forget. Meanwhile anyone with access can `kubectl edit` the live objects, and the files stop describing what's running.
+
+**GitOps** closes that gap by moving the apply into the cluster. A program running there watches a Git repository and keeps the cluster matching it, forever. Git becomes the only way to change what runs. The OpenGitOps project, part of the CNCF, sums it up in four principles:
+
+| Principle | What it means in practice |
+|---|---|
+| Declarative | The desired state is written as files, such as manifests, charts or overlays, not as steps |
+| Versioned and immutable | It lives somewhere with full history, normally Git, so every change is a commit you can review and revert |
+| Pulled automatically | An agent fetches the desired state itself. Nobody pushes to the cluster |
+| Continuously reconciled | The agent keeps comparing live state with desired state and acts on the difference |
+
+The last one should sound familiar. A GitOps agent is a controller, running the same loop as a Deployment controller, but its desired state comes from Git instead of from objects you created. See <Term to="kubernetes/objects">Kubernetes objects</Term>.
+
+## Push versus pull
+
+Without GitOps, a CI pipeline usually deploys at the end of a build: it holds a kubeconfig for the cluster and runs `kubectl apply` or `helm upgrade`. That's the **push** model. It works, but the CI system needs write access to every cluster it deploys to, and nothing notices if someone changes the cluster afterwards.
+
+In the **pull** model, CI stops at Git. It builds and pushes the image, then commits the new tag to a configuration repository. The agent inside the cluster pulls that commit and applies it, using its own in-cluster service account. Cluster credentials never leave the cluster, the same commit can roll out to many clusters that each pull it, and because the agent keeps comparing, it notices drift.
+
+## The sync loop
+
+Both of the CNCF's graduated GitOps projects, Argo CD and Flux, follow the same loop:
+
+1. **Fetch.** Poll the repository on an interval, or get a webhook when someone pushes. By default Argo CD checks every two to three minutes: a two-minute interval plus up to a minute of random jitter. Flux uses the interval you set on each source.
+2. **Render.** Turn the files at that commit into plain manifests: `helm template`, `kustomize build`, or the YAML as is.
+3. **Compare.** Diff the rendered objects against the live ones, field by field.
+4. **Sync.** Apply what differs, and delete what Git no longer lists if pruning is on.
+
+Argo CD names the result of the compare: an app is **Synced** when live matches Git and **OutOfSync** when it doesn't. Separately, its **health** says whether the objects actually work: Healthy, Progressing or Degraded.
+
+<Figure title="The sync loop" caption="Push commits and watch the agent fetch and sync them. Then change the cluster by hand. Without selfHeal the change stays and the app reads OutOfSync. Delete worker.yaml from Git with prune off, then turn prune on.">
+  <GitOpsLoop />
+</Figure>
+
+The three switches in the figure are Argo CD's sync policy, and each one is off by default for safety:
+
+```yaml
+spec:
+  syncPolicy:
+    automated:            # sync new commits without a click
+      prune: true         # delete objects that were removed from Git
+      selfHeal: true      # undo changes made directly in the cluster
+```
+
+Without `automated`, Argo CD only reports OutOfSync and waits for someone to press Sync. With it but without `selfHeal`, it syncs each new commit once, and a `kubectl edit` stays until the next commit. Without `prune`, deleting a file from Git leaves the object running. Flux handles drift differently: each Flux Kustomization re-applies its source at every `interval`, so it corrects drift by default, and `prune` is a required field you set to true or false.
+
+## Argo CD
+
+Argo CD is the GitOps part of the Argo project, which joined the CNCF in 2020 and graduated in December 2022. It runs in its own namespace and has a web UI that draws every app as a tree of the objects it manages, with sync and health status on each, which makes it popular with teams who want to see what's deployed.
+
+You describe each app with an **Application**, a custom resource that points at a source and a destination:
+
+```yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: web-prod
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/acme/deploy.git
+    targetRevision: main
+    path: web/overlays/prod          # Kustomize, Helm or plain YAML, detected from the files
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shop-prod
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+```
+
+A source can also be a Helm chart from a chart repository or OCI registry, with values set in the Application. Argo CD uses Helm only to render: it runs `helm template` and applies the output itself, so `helm list` shows nothing for apps it manages. **AppProjects** limit which repositories and destinations a team's apps may use, and an **ApplicationSet** generates many Applications from one template, such as one per cluster or one per directory in a repository.
+
+## Flux
+
+Flux is a set of separate controllers, the GitOps Toolkit, each owning its own custom resources. It joined the CNCF in 2019 and graduated in November 2022. Flux has no built-in UI; you drive it with the `flux` CLI and `kubectl`, and its objects are ordinary resources:
+
+| Controller | Custom resources | Job |
+|---|---|---|
+| source-controller | GitRepository, OCIRepository, HelmRepository, Bucket | Fetches sources on an interval and stores each revision as an artifact |
+| kustomize-controller | Kustomization | Builds a path from a source with Kustomize and applies it with server-side apply |
+| helm-controller | HelmRelease | Installs and upgrades charts with the Helm SDK |
+| notification-controller | Provider, Alert, Receiver | Sends events to chat and receives webhooks |
+| image automation controllers | ImageRepository, ImagePolicy, ImageUpdateAutomation | Finds new image tags and commits them back to Git |
+
+The same app in Flux is two objects, a source and what to do with it:
+
+```yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: deploy
+  namespace: flux-system
+spec:
+  interval: 1m                     # check for new commits every minute
+  url: https://github.com/acme/deploy
+  ref:
+    branch: main
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization                # Flux's object, not the kustomization.yaml file
+metadata:
+  name: web-prod
+  namespace: flux-system
+spec:
+  interval: 10m                    # re-apply, and so correct drift, every ten minutes
+  sourceRef:
+    kind: GitRepository
+    name: deploy
+  path: ./web/overlays/prod
+  targetNamespace: shop-prod
+  prune: true
+  wait: true                       # wait until what it applied is healthy
+```
+
+Unlike Argo CD, Flux's helm-controller performs real Helm installs and upgrades, so `helm list` and `helm history` show its releases.
+
+| | Argo CD | Flux |
+|---|---|---|
+| Shape | One application with a UI, API server and CLI | Separate controllers you combine |
+| Unit of deployment | Application | GitRepository or OCIRepository plus Kustomization or HelmRelease |
+| Drift | Reported always. Corrected with `selfHeal` | Corrected at each interval |
+| Helm | Rendered with `helm template`, applied by Argo CD | Real Helm releases through the Helm SDK |
+| Many clusters | One Argo CD can manage many clusters | Usually one Flux per cluster, each pulling its own path |
+
+Both are mature and widely used. Teams that want a dashboard and central control often pick Argo CD. Teams that want everything to be plain Kubernetes objects and composable parts often pick Flux.
+
+## Repositories, secrets and promotion
+
+Most teams keep deployment config in a separate repository from application code, so a config change doesn't trigger an app build and the history of what ran where stays readable. A common layout is one directory per app with Kustomize overlays, or one values file per environment for a chart.
+
+Secrets are the awkward part, since a Git repository is the wrong place for plaintext. The usual answers are to commit only encrypted secrets, with tools such as SOPS that Flux can decrypt during apply, or to commit a reference and let an operator such as External Secrets fetch the value from a secret store. See <Term to="kubernetes/secret-stores">Secret stores</Term>.
+
+Promotion becomes a Git operation: a pull request copies the new image tag from the staging overlay to the prod overlay, and merging it is the deploy. Rolling back is `git revert`.
+
+## How the tools fit together
+
+Each tool in this space owns one step. Terraform creates the cloud resources and the cluster. Helm and Kustomize turn config into manifests. Argo CD or Flux applies them from Git and keeps them there. kubectl, k9s and Lens are how you look at the result.
+
+<Figure title="One delivery flow" caption="Pick a scenario and follow it step by step. The packet shows what moves at each step, from the dashed ring to the solid one.">
+  <ToolchainMap />
+</Figure>
+
+| Tool | Answers | Changes |
+|---|---|---|
+| <Term to="kubernetes/terraform">Terraform</Term> | What infrastructure exists? | Cloud accounts: networks, managed clusters, databases |
+| Helm | How is this app packaged, and what can I configure? | Rendered manifests, and releases if you install with it |
+| Kustomize | How does this environment differ from the base? | Rendered manifests |
+| Argo CD, Flux | Does the cluster match Git right now? | Live objects in the cluster |
+| <Term to="kubernetes/cluster-uis">kubectl, k9s, Lens</Term> | What's running, and why is it broken? | Whatever your permissions allow, which under GitOps should be very little |
+
+## Key takeaways
+
+- GitOps puts an agent in the cluster that pulls desired state from Git and keeps reconciling it. Git is the only way to change what runs.
+- Pull beats push for credentials: the cluster's own agent applies, so CI never needs cluster access.
+- In Argo CD, `automated`, `prune` and `selfHeal` are separate choices, all off by default. Flux re-applies at every interval and corrects drift on its own.
+- Argo CD renders Helm charts and applies them itself. Flux runs real Helm releases.
+- Deploys, promotions and rollbacks become commits, reviews and reverts.

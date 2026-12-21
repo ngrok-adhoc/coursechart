@@ -1,0 +1,125 @@
+---
+title: Pods
+summary: The smallest unit Kubernetes schedules, one or more containers sharing a network and storage.
+kind: landmark
+icon: box
+builds_on: [cluster]
+group: pods
+position: [0, 0]
+sources:
+  - title: Pods
+    url: https://kubernetes.io/docs/concepts/workloads/pods/
+  - title: Pod Lifecycle
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+  - title: Sidecar Containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+  - title: Init Containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+  - title: Cluster Networking
+    url: https://kubernetes.io/docs/concepts/cluster-administration/networking/
+  - title: Pod API reference
+    url: https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/
+---
+
+Kubernetes never runs a container on its own. It runs **pods**, and a pod runs your containers. A pod is one or more containers that always land on the same node, start together, and share a network identity and storage. The docs call it a *logical host*: whatever is inside a pod behaves as if it were on one small machine.
+
+Most pods hold a single container. Then the pod is just a wrapper, and you can think of "the pod" and "the app" as the same thing. The wrapper still matters, because everything Kubernetes does, from scheduling to restarts to IP addresses, happens at the pod level.
+
+## What a pod shares
+
+Every pod gets its own <Term to="networking/ip-addresses">IP address</Term>, and every container in it shares that address and one set of ports. Two containers in a pod reach each other on `localhost`, exactly like two processes on one laptop. That also means they compete for ports: if one container listens on `8080`, no other container in the pod can.
+
+A pod can also declare **volumes**. Any container that mounts a volume sees the same files, so one container can write data that another reads. Volumes outlive container restarts, so a file written before a crash is still there afterwards.
+
+<Figure title="Inside a pod" caption="Switch between what the containers share. Port clash adds a third container that asks for a port the pod already uses.">
+  <PodAnatomy />
+</Figure>
+
+Containers in *different* pods share none of this. They have different IPs and talk over the cluster network like separate machines.
+
+## Writing a pod
+
+You describe a pod in YAML and send it to the cluster. This one runs a web server and a log shipper that read and write the same volume:
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+  labels:
+    app: web
+spec:
+  volumes:
+    - name: logs
+      emptyDir: {}
+  containers:
+    - name: web
+      image: nginx:1.27
+      ports:
+        - containerPort: 80
+      volumeMounts:
+        - name: logs
+          mountPath: /var/log/nginx
+    - name: agent
+      image: fluent/fluent-bit:3.1
+      volumeMounts:
+        - name: logs
+          mountPath: /logs
+          readOnly: true
+```
+
+Save it as `pod.yaml`, send it to the cluster, and watch it start:
+
+```sh
+kubectl apply -f pod.yaml
+kubectl get pod web --watch
+```
+
+The `spec` is your desired state. The control plane picks a node, and that node's **kubelet**, the agent that runs on every node, pulls the images and starts the containers.
+
+## One container or several
+
+Put containers in the same pod only when they must run together: when one is useless without the other and they need to share files or `localhost`. Common shapes:
+
+| Pattern | What the extra container does |
+|---|---|
+| **Sidecar** | Runs beside the app for its whole life: ships logs, proxies traffic, refreshes config |
+| **Init container** | Runs to completion *before* the app starts: waits for a database, runs a migration |
+| **Ephemeral container** | Added to a running pod for debugging, then thrown away |
+
+Kubernetes now has first-class sidecars: you declare them under `initContainers` with `restartPolicy: Always`, so they start before the app and keep running until the pod shuts down. Init containers have their own topic, linked below the lesson.
+
+If two parts of your system scale differently, such as a web frontend and its database, they belong in separate pods.
+
+## Restarts and phases
+
+A pod moves through a small set of **phases**: `Pending` while it waits for a node and pulls images, `Running` once its containers are up, then `Succeeded` if every container exited cleanly or `Failed` if one didn't and won't be restarted. `Unknown` means the control plane lost contact with the node.
+
+When a container exits, the kubelet decides what to do from the pod's `restartPolicy`:
+
+- `Always`, the default, restarts it whatever the exit code. Deployments only allow this.
+- `OnFailure` restarts it only after a non-zero exit. Jobs commonly use it.
+- `Never` leaves it stopped.
+
+Restarts happen *inside the same pod*, on the same node, with the same IP. If a container keeps crashing, the kubelet waits longer each time: 10 seconds, then 20, 40, and so on, up to five minutes. While it waits, `kubectl get pods` shows `CrashLoopBackOff`. That's a status, not a phase: the pod is still `Running`. Once a container stays up for 10 minutes, the delay resets.
+
+<Figure title="Pod lifecycle playground" caption="Crash the container under each restartPolicy and watch the back-off grow. Then fail the node, with and without a controller.">
+  <PodLifecycle />
+</Figure>
+
+## Pods are disposable
+
+A pod is never moved. Kubernetes schedules each pod once, and it stays on that node until it ends. If the node dies, the pods on it are marked for deletion, and that's the end of them.
+
+What keeps your app running is a **controller**, such as a Deployment. It doesn't heal the old pod. It notices there are fewer pods than you asked for and creates a new one from its **pod template**, and the scheduler puts that pod on a healthy node. The replacement is a different pod: it has a new name, a new UID and usually a new IP.
+
+> Treat pods like cattle, not pets. Don't write a pod's IP into config, and don't keep anything you care about in its filesystem.
+
+That's why you rarely create bare pods, and why other things exist to give pods stable handles: Services for a fixed address, and persistent volumes for data that must outlive any one pod.
+
+## Key takeaways
+
+- A pod is a logical host: its containers share one IP, one port space and its volumes.
+- Most pods run one container. Add more only when they must run and share together.
+- The kubelet restarts containers in place according to `restartPolicy`, backing off up to five minutes.
+- Pods are never moved or repaired. Controllers replace them, and replacements get new identities.

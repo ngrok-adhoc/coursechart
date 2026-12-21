@@ -1,0 +1,134 @@
+---
+title: Port-forward and proxy
+summary: Reach a pod or the API from your laptop without exposing anything.
+kind: topic
+icon: cable
+builds_on: [services]
+related: [debugging]
+position: [150, 710]
+sources:
+  - title: Use Port Forwarding to Access Applications in a Cluster
+    url: https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/
+  - title: kubectl port-forward
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/
+  - title: kubectl proxy
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_proxy/
+  - title: Accessing Clusters (So many proxies)
+    url: https://kubernetes.io/docs/tasks/access-application-cluster/access-cluster/
+  - title: Access Services Running on Clusters
+    url: https://kubernetes.io/docs/tasks/access-application-cluster/access-cluster-services/
+---
+
+Most of what runs in a cluster has no public address, and it shouldn't. But while you build and debug, you want to open the admin page of a pod, run a query against the database, or curl the API with a browser-friendly URL. kubectl has two commands that open a temporary door from your laptop, and they lead to different places:
+
+- `kubectl port-forward` connects a port on your laptop to a port in **one pod**. It carries any TCP traffic.
+- `kubectl proxy` opens a local HTTP port that leads to the **API server**, with your credentials added. Through the API server you can also reach Services and pods, over HTTP only.
+
+Neither exposes anything to the network. Both listen on `127.0.0.1` by default, go through the API server like every kubectl command, and stop when you press Ctrl-C.
+
+## port-forward: a tunnel to one pod
+
+```sh
+kubectl port-forward pod/web-7d9f-x2k4q 8080:8080
+```
+
+```text
+Forwarding from 127.0.0.1:8080 -> 8080
+Forwarding from [::1]:8080 -> 8080
+```
+
+The command keeps running, so use a second terminal. Anything that connects to `localhost:8080` is carried through to port 8080 inside the pod: kubectl opens one streaming connection to the API server, the API server relays it to the kubelet on the pod's node, and the kubelet connects to the port inside the pod's network namespace. It's TCP only. UDP isn't supported, so you can't forward DNS or other UDP services this way.
+
+<Figure title="port-forward and proxy, hop by hop" caption="Send requests and follow them. Compare a forward to a pod with one to svc/web, then delete the pod. Switch to proxy and send a few requests to the Service URL to see them spread across pods.">
+  <ForwardProxy />
+</Figure>
+
+The port pair is `LOCAL:REMOTE`. A single number uses the same port on both sides, and leaving out the local port lets kubectl pick a free one:
+
+```sh
+kubectl port-forward pod/web-7d9f-x2k4q 8080           # 8080 -> 8080
+kubectl port-forward pod/web-7d9f-x2k4q :8080          # a random free local port -> 8080
+kubectl port-forward pod/postgres-0 5432 9187          # several ports at once
+kubectl port-forward svc/web 8080:http                 # a Service port, by name
+```
+
+### Forwarding to a Service picks one pod
+
+You can name a Deployment or a <Term to="kubernetes/services">Service</Term> as the target, and that's handy because you don't need to look up a pod name. But it's not the same as talking to the Service. kubectl uses the Service only to find a pod and translate the port: it picks one pod behind it when it starts and forwards to that pod for as long as it runs. There's no load balancing, and kube-proxy isn't involved.
+
+That has two consequences. Every request lands on the same pod, so port-forward is a poor way to test anything that depends on spreading traffic. And when that pod goes away, the forward breaks, even if the Deployment has already replaced it:
+
+```text
+error: lost connection to pod
+```
+
+Start it again to pick a new pod. For a tunnel that has to survive restarts, a small loop does the job: `while true; do kubectl port-forward svc/web 8080:80; done`.
+
+### Sharing the forward
+
+By default only programs on your machine can use the forward. `--address` listens on other interfaces too, for example so a VM or a teammate on your network can reach it:
+
+```sh
+kubectl port-forward --address 0.0.0.0 svc/web 8080:80
+```
+
+Anyone who can reach that port now reaches the pod, without any Kubernetes credentials of their own. Use it only on networks you trust, and prefer a proper <Term to="kubernetes/ingress">Ingress</Term> or a LoadBalancer Service for anything that lasts.
+
+## proxy: the API on localhost
+
+```sh
+kubectl proxy
+```
+
+```text
+Starting to serve on 127.0.0.1:8001
+```
+
+`kubectl proxy` runs a small HTTP server on your laptop. It forwards every request to the API server over HTTPS, checks the server's certificate and adds your credentials from your <Term to="kubernetes/kubeconfig">kubeconfig</Term>. So plain `curl` and your browser can talk to the API with no tokens or certificates of their own:
+
+```sh
+curl localhost:8001/api/v1/namespaces/default/pods
+curl localhost:8001/apis/apps/v1/namespaces/default/deployments/web
+curl localhost:8001/version
+```
+
+It's the easiest way to explore the raw API, and to give a local tool or script access without teaching it about kubeconfig.
+
+Because everything that reaches the proxy acts as you, it's careful by default. It only listens on `127.0.0.1`, only accepts requests addressed to `localhost`, `127.0.0.1` or `[::1]`, and refuses the `exec` and `attach` paths. Flags such as `--address`, `--accept-hosts` and `--disable-filter` loosen those rules. Treat any of them like handing out your kubeconfig.
+
+### Reaching Services through the API server
+
+The API server has its own built-in proxy that can reach pods, Services and nodes by their in-cluster address. Through `kubectl proxy` you use it with URLs of this shape:
+
+```text
+/api/v1/namespaces/NAMESPACE/services/NAME:PORT/proxy/PATH
+/api/v1/namespaces/NAMESPACE/pods/NAME:PORT/proxy/PATH
+```
+
+```sh
+curl localhost:8001/api/v1/namespaces/default/services/web:80/proxy/healthz
+curl localhost:8001/api/v1/namespaces/monitoring/services/https:grafana:3000/proxy/
+```
+
+`PORT` can be a port name or number, and an `https:` prefix makes the API server use HTTPS to the backend. Unlike port-forward, the API server picks a ready endpoint for each request, so traffic spreads across the Service's pods. It's HTTP only, though, and web apps that build absolute links often break behind the long path prefix. `kubectl cluster-info` lists add-ons that publish URLs like this.
+
+## Which one to use
+
+| | `port-forward` | `proxy` |
+|---|---|---|
+| Reaches | One pod, also through a Service or Deployment name | The API server, and through it Services, pods and nodes |
+| Protocols | Any TCP | HTTP |
+| Load balancing | None: one pod for the whole session | Per request, for Service URLs |
+| Survives the pod going away | No | Yes, for Service URLs |
+| Permission needed | `create` on `pods/portforward` | Whatever the URL needs, such as `get` on `services/proxy` |
+| Typical use | Databases, admin ports, gRPC, debugging one replica | Exploring the API, quick looks at HTTP dashboards |
+
+Both are for people at a keyboard. For traffic that should reach your app every day, expose it properly with a Service of type LoadBalancer or an <Term to="kubernetes/ingress">Ingress</Term>.
+
+## Key takeaways
+
+- `kubectl port-forward` tunnels TCP from a local port to a port in one pod, through the API server and the kubelet.
+- `svc/NAME` and `deploy/NAME` only choose that pod. There's no load balancing, and the forward breaks when the pod goes.
+- `kubectl proxy` serves the API on `localhost:8001` with your credentials. Keep it on localhost.
+- Through the proxy, `/services/NAME:PORT/proxy/` reaches a Service over HTTP and spreads requests across its pods.
+- Both listen only on your machine by default, and opening them up with `--address` shares your access.

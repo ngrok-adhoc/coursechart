@@ -1,0 +1,191 @@
+---
+title: Pod security standards
+summary: Privileged, baseline and restricted, enforced per namespace, and what replaced PodSecurityPolicy.
+kind: topic
+icon: shield-check
+builds_on: [namespaces, pods]
+position: [150, 0]
+sources:
+  - title: Pod Security Standards
+    url: https://kubernetes.io/docs/concepts/security/pod-security-standards/
+  - title: Pod Security Admission
+    url: https://kubernetes.io/docs/concepts/security/pod-security-admission/
+  - title: Enforce Pod Security Standards with Namespace Labels
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/
+  - title: Apply Pod Security Standards at the Namespace Level
+    url: https://kubernetes.io/docs/tutorials/security/ns-level-pss/
+  - title: Configure a Security Context for a Pod or Container
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+  - title: User Namespaces
+    url: https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/
+  - title: Pod Security Policies (removed)
+    url: https://kubernetes.io/docs/concepts/security/pod-security-policy/
+  - title: "PodSecurityPolicy Deprecation: Past, Present, and Future"
+    url: https://kubernetes.io/blog/2021/04/06/podsecuritypolicy-deprecation-past-present-and-future/
+  - title: Role Based Access Control Good Practices
+    url: https://kubernetes.io/docs/concepts/security/rbac-good-practices/
+---
+
+<Term to="kubernetes/rbac">RBAC</Term> decides whether you may create a pod. It doesn't look at what the pod asks for. To RBAC, a web server and a privileged container that mounts the node's whole filesystem are the same thing: a pod. The Kubernetes blog put it plainly when it explained why something more is needed: without it, "create Pod" can mean "root on every cluster node".
+
+Pod security closes that gap in two parts. Each pod describes how its containers should run in its **securityContext**: which user, which Linux capabilities, whether it may touch the host. Then **Pod Security admission** checks those settings against one of three **Pod Security Standards** before the pod is stored. This lesson covers both, and the PodSecurityPolicy feature they replaced.
+
+## The securityContext
+
+Most security settings live in two places in the pod spec. `spec.securityContext` applies to every container in the pod. Each container's own `securityContext` applies to that container and overrides the pod-level value when both set the same field.
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: demo
+spec:
+  securityContext:          # every container
+    runAsUser: 1000
+    runAsGroup: 3000
+    fsGroup: 2000
+  volumes:
+    - name: data
+      emptyDir: {}
+  containers:
+    - name: app
+      image: busybox:1.28
+      command: ["sh", "-c", "sleep 1h"]
+      volumeMounts:
+        - name: data
+          mountPath: /data/demo
+      securityContext:      # this container only
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+```
+
+Edit both levels below and watch what the process really runs as. The busybox image doesn't set a user, so without `runAsUser` its process runs as root.
+
+<Figure title="What the process runs as" caption="Each change re-runs the shell. Try: unset both runAsUser fields, then turn on runAsNonRoot. Set the container's runAsUser to 0 while the pod says 1000. Drop ALL capabilities as root and watch chown fail.">
+  <IdentityLab />
+</Figure>
+
+The fields that matter most:
+
+| Field | Level | What it does |
+|---|---|---|
+| `runAsUser`, `runAsGroup` | pod or container | The user and primary group the process runs as. Without them, the image decides, often root. |
+| `runAsNonRoot` | pod or container | A check, not a setting: the kubelet refuses to start the container if it would run as user 0. |
+| `fsGroup` | pod | A supplementary group added to every process, and given ownership of volumes that support it. <Term to="kubernetes/volume-permissions">Volume permissions</Term> covers the details. |
+| `allowPrivilegeEscalation` | container | Whether a process can gain more privileges than its parent, for example through a setuid binary. It defaults to `true`. Setting it to `false` sets the kernel's `no_new_privs` flag. |
+| `capabilities` | container | Adds or drops Linux capabilities, the slices of root's power such as `CHOWN`, `NET_BIND_SERVICE` or `SYS_ADMIN`. The runtime grants a default set unless you drop it. |
+| `readOnlyRootFilesystem` | container | Mounts the image's filesystem read-only. Writable paths then have to be volumes. |
+| `privileged` | container | Turns off most isolation and gives the container access to the host's devices. Treat it as running on the node itself. |
+| `seccompProfile`, `appArmorProfile` | pod or container | Kernel-level filters, covered in <Term to="kubernetes/seccomp">Seccomp</Term> and <Term to="kubernetes/apparmor">AppArmor</Term>. |
+
+Some of the most powerful settings sit directly on the pod spec instead. `hostNetwork`, `hostPID` and `hostIPC` put the pod in the node's own network, process or IPC namespace, and a `hostPath` volume mounts a directory from the node. Any of these lets a pod see or change things far outside itself.
+
+One more option changes what root means. With `hostUsers: false`, the pod runs in a Linux **user namespace**: a process that is root inside the container maps to an unprivileged user on the node, and its capabilities only count inside the pod. This has been stable since v1.36 and needs support from the node's kernel and runtime.
+
+## Three standards
+
+The Pod Security Standards sort all those fields into three cumulative levels:
+
+| Level | Who it's for | What it allows |
+|---|---|---|
+| **Privileged** | System and infrastructure workloads run by trusted admins | Anything. No restrictions at all. |
+| **Baseline** | Most applications | The default, minimally specified pod. Blocks known privilege escalations: privileged containers, host namespaces, hostPath volumes, host ports, extra capabilities beyond a safe list, and turning off seccomp or AppArmor. |
+| **Restricted** | Security-critical apps and less trusted users | Baseline, plus current hardening practice: run as non-root, `allowPrivilegeEscalation: false`, drop `ALL` capabilities (only `NET_BIND_SERVICE` may be added back), an explicit `RuntimeDefault` or `Localhost` seccomp profile, and only ordinary volume types. |
+
+Baseline is meant to be easy to adopt: a pod with no security settings at all passes it. Restricted asks for work, because a pod has to opt into each hardening setting. This pod passes it:
+
+```yaml
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: web
+      image: registry.example.com/web:1.4
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+```
+
+The standards are just definitions. Something has to check pods against them.
+
+## Pod Security admission
+
+Kubernetes ships a built-in **admission controller** that does that check, stable since v1.25. You turn it on per <Term to="kubernetes/namespaces">namespace</Term> with labels, in up to three **modes**:
+
+| Mode | When a pod violates the level |
+|---|---|
+| `enforce` | The pod is rejected. |
+| `warn` | The pod is allowed, and the client gets a warning. |
+| `audit` | The pod is allowed, and the violation is recorded in the audit log. |
+
+Each mode can use a different level, which is how you roll a stricter level out gently: enforce what you know passes, and warn and audit on the next level up.
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: v1.38
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+```
+
+The optional `-version` labels pin a level to the rules from one Kubernetes release, so an upgrade that tightens a standard doesn't start rejecting pods by surprise. Without them, a level means `latest`.
+
+Try it below. Pick the namespace's levels, tap lines of the spec on and off, and apply it as a bare Pod or as a Deployment.
+
+<Figure title="Pod Security admission" caption="Start by applying the plain pod: it passes baseline and warns about restricted. Add hostNetwork to get it rejected, then switch to Deployment and see where the rejection goes. Then add the four restricted lines and set enforce to restricted.">
+  <PodSecurityCheck />
+</Figure>
+
+The Deployment case trips people up. `warn` and `audit` check workload resources such as Deployments and Jobs, so you see the warning when you apply. `enforce` only checks the pods themselves. The Deployment is created, but its ReplicaSet's pods are rejected, and the only trace is a `FailedCreate` event on the ReplicaSet while the Deployment sits at `0/1` ready.
+
+### Rolling it out
+
+Before you enforce a level on a namespace that already runs pods, ask the API server what would break. A server-side dry run of the label change returns a warning for every running pod that wouldn't pass:
+
+```sh
+kubectl label --dry-run=server --overwrite ns --all \
+  pod-security.kubernetes.io/enforce=baseline
+```
+
+A few more details:
+
+- Enforcing a level never touches pods that already run. It applies when pods are created, and to a few kinds of update.
+- Cluster admins can set a default level for namespaces without labels, and exempt particular usernames, runtime classes or namespaces, in the admission controller's configuration file. Exempting a controller's service account would exempt everyone who can create that workload, so the docs advise against it.
+- System namespaces such as `kube-system` usually need `privileged`, because node agents and network plugins really do touch the host.
+- Whoever can change a namespace's labels can change its level. Keep `patch` on Namespaces away from the teams the policy constrains.
+
+## What happened to PodSecurityPolicy
+
+Before Pod Security admission there was **PodSecurityPolicy**, or PSP. It was deprecated in v1.21 and **removed in v1.25**, the same release where Pod Security admission became stable. You'll still find it in older guides and charts.
+
+A PSP was a cluster-scoped object listing what pods could do. Which policy applied to a pod depended on RBAC: the pod's creator or its service account needed the `use` verb on a policy. PSPs could also change pods, filling in defaults for some fields.
+
+The blog post announcing the deprecation names the problems. The way policies were picked for a pod was confusing to nearly everyone who tried it. It was easy to grant more than intended and hard to see which policy applied. Defaulting only worked for some fields and it wasn't obvious when. And with no dry-run or audit mode, PSP couldn't safely be added to an existing cluster or ever be turned on by default.
+
+| | PodSecurityPolicy | Pod Security admission |
+|---|---|---|
+| Status | Removed in v1.25 | Stable since v1.25 |
+| Rules | Custom per policy | Three fixed levels |
+| Chosen by | RBAC `use` on a policy | A label on the namespace |
+| Changes pods | Yes, for some fields | Never, it only checks |
+| Trying it safely | No | `warn` and `audit` modes, server-side dry run |
+
+Pod Security admission is deliberately simpler, and sometimes too simple: it can't allow one capability for one app, or require images from your registry. For that, the docs point to admission controllers you install yourself, such as Kyverno, OPA Gatekeeper or Kubewarden, alongside or instead of the built-in one.
+
+## Key takeaways
+
+- RBAC decides whether you may create a pod. Pod security decides what that pod may ask for.
+- The securityContext sets the user, capabilities, privilege escalation and filesystem access, at the pod level with per-container overrides.
+- Privileged allows anything, baseline blocks known escalations and accepts a plain pod, and restricted requires current hardening.
+- Pod Security admission reads `enforce`, `warn` and `audit` levels from namespace labels. `enforce` rejects pods, not Deployments, so check events when replicas never appear.
+- PodSecurityPolicy was removed in v1.25. Use Pod Security admission, or a policy engine when you need custom rules.

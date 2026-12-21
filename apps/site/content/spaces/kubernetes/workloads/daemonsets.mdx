@@ -1,0 +1,150 @@
+---
+title: DaemonSets
+summary: Run one copy of a pod on every node, or on every matching node.
+kind: topic
+icon: server-cog
+builds_on: [pods]
+position: [150, 400]
+sources:
+  - title: DaemonSet
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+  - title: Perform a Rolling Update on a DaemonSet
+    url: https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/
+  - title: Taints and Tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+  - title: Assigning Pods to Nodes
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+  - title: Service Internal Traffic Policy
+    url: https://kubernetes.io/docs/concepts/services-networking/service-traffic-policy/
+  - title: DaemonSet API reference
+    url: https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/daemon-set-v1/
+---
+
+Some software has to run on *every machine*, not just somewhere in the cluster: a log collector that reads each node's files, a monitoring agent that reports each node's CPU and disk, a storage daemon, a networking helper. A Deployment can't express that. Ask it for five replicas and the scheduler may put two on one node and none on another.
+
+A **DaemonSet** asks for something different: one copy of a <Term to="kubernetes/pods">pod</Term> per <Term to="kubernetes/nodes">node</Term>. There's no `replicas` field. The number of pods is the number of nodes, and it follows the cluster as it grows and shrinks. When a node joins, it gets a pod. When a node is removed, its pod is garbage collected with it.
+
+<Figure title="A DaemonSet follows the nodes" caption="Add and remove nodes, limit the DaemonSet to SSD nodes, or let it onto the tainted control-plane node. Roll out v2 to watch it update one node at a time.">
+  <DaemonSetNodes />
+</Figure>
+
+## Writing a DaemonSet
+
+```yaml
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: log-agent
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      name: log-agent
+  template:
+    metadata:
+      labels:
+        name: log-agent
+    spec:
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: fluent-bit
+          image: fluent/fluent-bit:3.1
+          resources:
+            requests:
+              cpu: 100m
+              memory: 200Mi
+            limits:
+              memory: 200Mi
+          volumeMounts:
+            - name: varlog
+              mountPath: /var/log
+              readOnly: true
+      volumes:
+        - name: varlog
+          hostPath:
+            path: /var/log
+```
+
+It looks like a Deployment without `replicas`. The `hostPath` volume is typical: a daemon exists to work with its node, so it often mounts the node's own files, here the logs of every container on that node.
+
+```sh
+kubectl apply -f log-agent.yaml
+kubectl get daemonset log-agent -n kube-system
+kubectl get pods -n kube-system -l name=log-agent -o wide
+```
+
+`kubectl get daemonset` shows `DESIRED`, `CURRENT`, `READY` and `UP-TO-DATE` counts, the same ones the figure tracks. `DESIRED` is the number of nodes that should run the pod.
+
+## Choosing nodes
+
+Without anything else, a DaemonSet runs on every node it's allowed onto. Two things narrow that down.
+
+**<Term to="kubernetes/node-selection">Node selection</Term>.** Give the template a `nodeSelector` or node affinity, and the DaemonSet only targets matching nodes: a GPU driver only on GPU nodes, an SSD cache only on nodes labeled `disktype: ssd`. Relabel a node and the DaemonSet reacts right away, adding a pod to a node that now matches and removing one from a node that no longer does.
+
+**<Term to="kubernetes/taints-and-tolerations">Taints</Term>.** Nodes can carry taints that repel pods that don't tolerate them. <Term to="kubernetes/control-plane">Control-plane</Term> nodes are usually tainted `node-role.kubernetes.io/control-plane:NoSchedule`, so a DaemonSet skips them unless its template tolerates that taint, as the example above does. That's a choice to make on purpose: a log collector should probably run there too, but your app's sidecar agent probably shouldn't.
+
+The DaemonSet controller adds some tolerations to every daemon pod on its own, because node-level software has to keep working on a node in trouble:
+
+| Toleration | Effect | So daemon pods… |
+|---|---|---|
+| `node.kubernetes.io/not-ready` | `NoExecute` | aren't evicted when their node stops being ready |
+| `node.kubernetes.io/unreachable` | `NoExecute` | aren't evicted when the node controller can't reach their node |
+| `node.kubernetes.io/disk-pressure`, `memory-pressure`, `pid-pressure` | `NoSchedule` | can still land on a node under resource pressure |
+| `node.kubernetes.io/unschedulable` | `NoSchedule` | still run on a node <Term to="kubernetes/cordon-and-drain">cordoned</Term> for maintenance |
+| `node.kubernetes.io/network-unavailable` | `NoSchedule` | can start before the node's network is up, only for pods with `hostNetwork: true` |
+
+The last one breaks a deadlock. A node isn't ready until its network plugin runs, and the network plugin is often itself a DaemonSet. If its pods waited for a ready node, neither would ever start.
+
+## How daemon pods get scheduled
+
+The DaemonSet controller decides *which nodes* get a pod, but it doesn't bind pods to nodes itself. For each eligible node it creates a pod with a node affinity that matches only that node's name, and the regular scheduler places it:
+
+```yaml
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchFields:
+            - key: metadata.name
+              operator: In
+              values: [worker-2]
+```
+
+Going through the scheduler means daemon pods respect resource requests and priorities like any other pod. If a node is full, the scheduler may preempt lower-priority pods to make room, so give important DaemonSets a high `priorityClassName`.
+
+## Updating a DaemonSet
+
+A DaemonSet's update strategy is one of two:
+
+- `RollingUpdate`, the default, replaces pods automatically when the template changes. `maxUnavailable` defaults to 1, so it updates one node at a time, and `maxSurge` defaults to 0, so it deletes the old pod on a node before it starts the new one. With those defaults a node never runs two copies.
+- `OnDelete` only creates a new pod when you delete an old one yourself. Use it to control exactly which node updates when.
+
+```sh
+kubectl set image ds/log-agent fluent-bit=fluent/fluent-bit:3.2 -n kube-system
+kubectl rollout status ds/log-agent -n kube-system
+kubectl rollout undo ds/log-agent -n kube-system
+```
+
+The same `rollout` commands you use for <Term to="kubernetes/deployments">Deployments</Term> work here, including history and undo.
+
+## Reaching a daemon pod
+
+Daemon pods usually don't serve clients the way a web app does. Common patterns:
+
+- **Push.** The daemon sends what it collects somewhere else, such as a log store or a metrics database, and has no clients at all.
+- **Node IP and a known port.** The pod uses a `hostPort`, so anything that knows a node's <Term to="networking/ip-addresses">IP address</Term> can reach that node's daemon on a fixed port.
+- **A Service that stays on the node.** A <Term to="kubernetes/services">Service</Term> with `internalTrafficPolicy: Local` only routes to the daemon pod on the caller's own node.
+
+## DaemonSet or Deployment
+
+Use a **Deployment** when you care how many copies run and not where: a stateless API, a frontend. Use a **DaemonSet** when a copy must run on each node because it provides something for that node: logs, metrics, storage, networking. If you find yourself setting a Deployment's replica count to the node count and fighting the scheduler to spread it, you want a DaemonSet.
+
+## Key takeaways
+
+- A DaemonSet runs one pod on each eligible node and adds or removes pods as nodes join, leave or change labels.
+- `nodeSelector`, node affinity and taints decide which nodes are eligible. The controller adds tolerations so daemons survive sick or cordoned nodes.
+- The controller pins each pod to its node with node affinity, and the regular scheduler binds it.
+- Rolling updates replace one node's pod at a time by default; `OnDelete` lets you choose when.

@@ -1,0 +1,137 @@
+---
+title: Storage classes
+summary: Provision volumes on demand, and choose when and where they are created.
+kind: topic
+icon: layers
+builds_on: [persistent-volumes]
+position: [0, 580]
+sources:
+  - title: Storage Classes
+    url: https://kubernetes.io/docs/concepts/storage/storage-classes/
+  - title: Dynamic Volume Provisioning
+    url: https://kubernetes.io/docs/concepts/storage/dynamic-provisioning/
+  - title: Change the default StorageClass
+    url: https://kubernetes.io/docs/tasks/administer-cluster/change-default-storage-class/
+  - title: Persistent Volumes
+    url: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+  - title: Volume Attributes Classes
+    url: https://kubernetes.io/docs/concepts/storage/volume-attributes-classes/
+  - title: Volume Snapshots
+    url: https://kubernetes.io/docs/concepts/storage/volume-snapshots/
+---
+
+Writing a <Term to="kubernetes/persistent-volumes">PersistentVolume</Term> by hand for every claim doesn't scale. Someone has to create the disk in the cloud, copy its ID into YAML, and guess sizes ahead of time. **Dynamic provisioning** turns that around: the claim comes first, and a provisioner creates a disk to match it.
+
+A **StorageClass** is the menu. An administrator defines a few classes, such as `standard`, `fast-ssd` or `shared-files`, each naming a provisioner and its settings. A claim picks one by name, and when nothing already fits, the class's provisioner makes a new volume of exactly the requested size and binds it.
+
+## Writing a StorageClass
+
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fast-ssd
+provisioner: ebs.csi.aws.com           # the CSI driver that creates the disks
+parameters:                            # passed to the driver, different for each one
+  type: gp3
+  csi.storage.k8s.io/fstype: xfs
+  encrypted: "true"
+reclaimPolicy: Delete                  # the default
+allowVolumeExpansion: true
+volumeBindingMode: WaitForFirstConsumer
+```
+
+| Field | Does | Default |
+|---|---|---|
+| `provisioner` | Names the driver that creates volumes, such as `ebs.csi.aws.com` or `pd.csi.storage.gke.io` | Required |
+| `parameters` | Settings for that driver: disk type, filesystem, IOPS, encryption | Driver defaults |
+| `reclaimPolicy` | Given to each volume it creates: `Delete` or `Retain` | `Delete` |
+| `volumeBindingMode` | When to create and bind the volume: `Immediate` or `WaitForFirstConsumer` | `Immediate` |
+| `allowVolumeExpansion` | Whether claims of this class can be resized | `false` |
+| `mountOptions` | Mount flags for each volume. Not validated: a bad one makes the mount fail | None |
+| `allowedTopologies` | Limits where volumes may be created, such as a list of zones | Anywhere |
+
+The class's name is how claims ask for it, so it's part of your apps' API. Most fields can't be changed after the class is created: to change one, create a new class.
+
+```sh
+kubectl get storageclass
+# NAME                 PROVISIONER       RECLAIMPOLICY   VOLUMEBINDINGMODE      ALLOWVOLUMEEXPANSION
+# standard (default)   ebs.csi.aws.com   Delete          WaitForFirstConsumer   true
+# fast-ssd             ebs.csi.aws.com   Delete          WaitForFirstConsumer   true
+```
+
+## The default class
+
+A claim that leaves out `storageClassName` gets the cluster's **default** class: the one with the annotation `storageclass.kubernetes.io/is-default-class: "true"`. Managed clusters ship with one, which is why a bare claim just works there.
+
+There's a subtle difference between leaving the field out and setting it empty:
+
+- No `storageClassName` means "the default class". If there's no default yet, the claim waits, and gets the default as soon as one is marked.
+- `storageClassName: ""` means "no class". The claim only binds to static volumes without a class, and nothing is ever provisioned for it.
+
+If more than one class is marked as the default, new claims get the most recently created one. Keep exactly one.
+
+```sh
+kubectl patch storageclass fast-ssd \
+  -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
+```
+
+## When the disk gets created
+
+A cloud disk lives in one zone and can only attach to machines in that zone. That makes timing matter. If the disk is created before the scheduler has picked a node, it may end up in a zone where the pod can't run.
+
+`volumeBindingMode` controls the timing:
+
+- **Immediate** creates and binds the volume the moment the claim is created. The provisioner picks a zone without knowing anything about the pod. Then the scheduler is stuck with that zone, and a pod whose <Term to="kubernetes/node-selection">node selection</Term> rules point elsewhere stays `Pending` with a *volume node affinity conflict*.
+- **WaitForFirstConsumer** leaves the claim `Pending` until a pod that uses it is created. The scheduler picks a node with all the pod's constraints in mind and records it on the claim as the `volume.kubernetes.io/selected-node` annotation, and only then does the provisioner create the disk, in that node's zone.
+
+<Figure title="Immediate vs WaitForFirstConsumer" caption="The pod can only run in one zone. With Immediate, the disk's zone is a coin toss: play it a few times. With WaitForFirstConsumer, the disk follows the pod.">
+  <BindingModes />
+</Figure>
+
+Use `WaitForFirstConsumer` for anything tied to a zone or a node, which covers nearly every block disk and all `local` volumes. `Immediate` is fine for storage reachable from everywhere, such as a regional file service. With `WaitForFirstConsumer`, don't pin pods with `nodeName`: that skips the scheduler, so nothing records a selected node and the claim waits forever. Use a `nodeSelector` on `kubernetes.io/hostname` instead.
+
+## Provisioning in practice
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: orders-db
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: fast-ssd
+  resources:
+    requests:
+      storage: 20Gi
+```
+
+```sh
+kubectl apply -f claim.yaml
+kubectl get pvc orders-db
+# NAME        STATUS    VOLUME   CAPACITY   ACCESS MODES   STORAGECLASS
+# orders-db   Pending                                      fast-ssd
+kubectl describe pvc orders-db
+# Normal  WaitForFirstConsumer  waiting for first consumer to be created before binding
+
+kubectl apply -f pod.yaml           # a pod that mounts orders-db
+kubectl get pvc orders-db
+# orders-db   Bound     pvc-7d1c0a5e-...   20Gi       RWO            fast-ssd
+```
+
+A provisioned volume is named `pvc-` followed by the claim's UID, and inherits the class's reclaim policy. With the default `Delete`, the disk lives exactly as long as the claim.
+
+## Beyond creating disks
+
+Classes also open doors to features that depend on the CSI driver:
+
+- **Resizing.** With `allowVolumeExpansion: true`, edit a claim's request upward and the driver grows the disk.
+- **Snapshots and clones.** A claim can start from a `VolumeSnapshot` or an existing claim through `dataSource`. Snapshots use their own `VolumeSnapshotClass` and an add-on snapshot controller that many clusters install.
+- **Performance changes.** A `VolumeAttributesClass` describes settings like IOPS and throughput that the driver can change on a live volume. Point a claim's `volumeAttributesClassName` at a different one to move it to a faster tier without copying data.
+
+## Key takeaways
+
+- A StorageClass names a provisioner and its settings. Claims pick a class by name, and the provisioner creates a volume to match.
+- Leaving out `storageClassName` uses the default class. Setting it to `""` turns provisioning off for that claim.
+- Provisioned volumes inherit the class's `reclaimPolicy`, which defaults to `Delete`.
+- Use `WaitForFirstConsumer` for zonal or node-local storage, so the disk is created where the pod will run.

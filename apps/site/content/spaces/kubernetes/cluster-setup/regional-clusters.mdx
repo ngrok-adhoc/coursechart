@@ -1,0 +1,104 @@
+---
+title: Regional clusters
+summary: One cluster across zones, or a cluster per region, and when each makes sense.
+kind: detail
+icon: map
+builds_on: [managed-kubernetes]
+related: [zones]
+position: [150, 420]
+optional: true
+sources:
+  - title: Running in multiple zones
+    url: https://kubernetes.io/docs/setup/best-practices/multiple-zones/
+  - title: etcd tuning
+    url: https://etcd.io/docs/v3.6/tuning/
+  - title: Taints and Tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+  - title: GKE regional clusters
+    url: https://cloud.google.com/kubernetes-engine/docs/concepts/regional-clusters
+  - title: GKE cluster configuration choices
+    url: https://cloud.google.com/kubernetes-engine/docs/concepts/configuration-overview
+  - title: GKE multi-cluster use cases
+    url: https://cloud.google.com/kubernetes-engine/fleet-management/docs/multi-cluster-use-cases
+  - title: Amazon EKS architecture
+    url: https://docs.aws.amazon.com/eks/latest/userguide/eks-architecture.html
+  - title: AKS availability zones
+    url: https://learn.microsoft.com/en-us/azure/aks/availability-zones
+  - title: AKS multi-region deployment models
+    url: https://learn.microsoft.com/en-us/azure/aks/reliability-multi-region-deployment-models
+  - title: DOKS limits
+    url: https://docs.digitalocean.com/products/kubernetes/details/limits/
+---
+
+Clouds are built from **regions**, such as `eu-west-1` or `us-central1`, and each region is split into **zones**: separate datacenters with their own power and cooling, a few milliseconds apart. A zone can fail on its own. Very rarely, a whole region does.
+
+That gives you two different tools for surviving failures, and they're easy to mix up. A **regional cluster** is one cluster whose nodes and control plane are spread over the zones of one region. **A cluster per region** is several independent clusters, one in each region, with traffic routed between them. This lesson is about choosing between them. How to spread pods across zones inside one cluster is its own topic: <Term to="kubernetes/zones">zones and regions</Term>.
+
+## One cluster spans zones, not regions
+
+The Kubernetes docs say a single cluster "can run across multiple failure zones, typically where these zones fit within a logical grouping called a region". For a control plane that survives a zone outage, they advise replicating every control plane component "across at least three failure zones".
+
+Managed services build their clusters exactly that way, and stop at the region's edge:
+
+- **EKS** places "at least two API server instances and three etcd instances across three AWS Availability Zones within an AWS Region".
+- **GKE** regional clusters replicate "the cluster's control plane and nodes across multiple zones within a single region", and "all zones must be within the same region as the control plane". A zonal cluster puts everything in one zone instead.
+- **AKS** spreads the control plane across zones automatically where the region has them, and you choose which zones each node pool uses.
+- **DOKS** provisions "all worker nodes for a cluster ... in the same datacenter region".
+
+## Try the four layouts
+
+Pick a layout, then tap zones or fail a whole region. Watch the API server, which needs a majority of etcd members, and the app replicas, which keep running on surviving nodes whether the API is up or not.
+
+<Figure title="Zones, regions and what survives" caption="Filled dots are the app's replicas. Hollow dots are replacements the control plane scheduled after a failure. Try failing one zone in each layout, then the whole of us-east. In the stretched layout, fail eu-west too and compare.">
+  <RegionMap />
+</Figure>
+
+Three things to notice:
+
+1. **A zonal cluster dies with its zone.** Everything sits in one place.
+2. **A regional cluster shrugs off a zone.** Two of three etcd members remain, so the API keeps working, and the lost replicas are rescheduled into the surviving zones. That's not instant: by default, pods tolerate an unreachable node for 300 seconds before they're evicted. A region-wide outage still takes everything down.
+3. **A stretched cluster is the worst of both.** It costs as much as two regions and still fails when the region holding the etcd majority goes.
+
+## Why not stretch one cluster over two regions
+
+Nothing in Kubernetes forbids it, and the docs mention clusters that span "multiple zones or regions". In practice almost nobody does it, for two reasons.
+
+**etcd hates distance.** Every write needs a majority of members to agree, and members constantly check each other's heartbeats. etcd's defaults are tuned for "a local network where the average network latency is low": a 100 ms heartbeat interval and a 1000 ms election timeout. Across regions they "may need tuning", and the election timeout must be at least ten times the round-trip time. etcd's docs put a round trip across the continental United States at about 130 ms, and between the US and Japan at 350 to 400 ms. Every API call in your cluster would pay that.
+
+**Majorities can't be split evenly.** With members in two regions, one region always holds the majority. If it fails, the other region can't elect a leader, and the whole cluster's API stops accepting changes until that region returns, even though half its machines are fine. A third region as a tie-breaker fixes that, and makes every write slower still.
+
+## A cluster per region
+
+When you need to survive a region outage, or to serve users on several continents with low latency, run **independent clusters**, one per region, and put global load balancing or DNS in front. Microsoft's AKS guidance is blunt: zones "don't protect your system from a region failure", so "plan for AKS clusters in multiple regions".
+
+The clusters don't know about each other, and that's the point: a bad config, a failed upgrade or an etcd problem stays in one region. It also means you take on new work:
+
+- **Keeping clusters alike.** Every cluster needs the same workloads, add-ons and policies. Apply them from one source, for example with <Term to="kubernetes/gitops">GitOps</Term>, not by hand.
+- **Routing users.** A global load balancer or DNS sends users to a healthy region and away from a failed one. Each region needs spare capacity to take the others' traffic.
+- **Data.** Kubernetes doesn't replicate your databases between clusters. Stateless services move easily. Stateful ones need a replication plan of their own.
+- **Cost.** Two regions cost at least twice as much, and traffic between them is billed.
+
+Region outages aren't the only reason to run more than one cluster. Google's guide to multi-cluster setups lists isolation, location and scale, and notes that most organizations at least separate production from non-production clusters. It also says "it is generally a best practice to use as few clusters as possible". Every cluster is one more thing to upgrade.
+
+## Regional isn't free either
+
+Spreading across zones costs money too. A GKE regional Standard cluster replicates each node pool into three zones, so its default pool is "nine nodes (three per zone)", and "you are charged for node-to-node traffic across zones". Other clouds bill cross-zone traffic as well. For a dev cluster, a zonal one is often fine.
+
+PersistentVolumes add a catch: a disk lives in one zone, and the scheduler keeps a pod in the same zone as its volume. If that zone fails, the pod can't move until the zone is back. Replicate the data at the application level if it has to survive a zone outage.
+
+## Choosing
+
+| You need | Use |
+|---|---|
+| A cheap dev or test cluster | A zonal cluster, or a <Term to="kubernetes/local-clusters">local one</Term> |
+| Production that survives a zone outage | A regional cluster: control plane and nodes in three zones |
+| Production that survives a region outage | One regional cluster per region, global routing in front |
+| Low latency for users on several continents | A cluster per region, near each group of users |
+| One cluster stretched over regions | Almost never. Run separate clusters instead |
+
+## Key takeaways
+
+- A regional cluster spreads one control plane and its nodes over a region's zones. It survives a zone, not a region.
+- Managed clusters live in one region. Stretching etcd across regions makes every write slow and leaves one region holding the cluster hostage.
+- To survive a region outage, run a cluster per region with global routing, and plan for keeping them alike and replicating data.
+- Zone spreading costs money in nodes and cross-zone traffic. Use as few clusters as your needs allow.

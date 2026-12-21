@@ -1,0 +1,148 @@
+---
+title: Cordon and drain
+summary: Stop new pods landing on a node, then move its pods off for maintenance.
+kind: topic
+icon: construction
+builds_on: [taints-and-tolerations]
+group: scheduling
+position: [150, 620]
+sources:
+  - title: Safely Drain a Node
+    url: https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
+  - title: kubectl drain
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/
+  - title: API-initiated Eviction
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/api-eviction/
+  - title: Specifying a Disruption Budget for your Application
+    url: https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+  - title: Nodes
+    url: https://kubernetes.io/docs/concepts/architecture/nodes/
+  - title: Taints and Tolerations
+    url: https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/
+---
+
+Sooner or later every node needs maintenance: a kernel upgrade, a new Kubernetes version, a hardware swap. You can't just switch the machine off, because pods are running on it. The safe sequence has two steps. **Cordon** the node so nothing new arrives, then **drain** it so everything already there moves off gracefully. When the work is done, **uncordon** it.
+
+## Cordon: stop new arrivals
+
+```sh
+kubectl cordon node-1
+```
+
+```text
+node/node-1 cordoned
+```
+
+Cordoning marks the node unschedulable. It sets `spec.unschedulable: true` on the Node, and the control plane adds the <Term to="kubernetes/taints-and-tolerations">taint</Term> `node.kubernetes.io/unschedulable:NoSchedule`. Like any `NoSchedule` taint, it only affects *new* pods: nothing already running on the node is touched.
+
+`kubectl get nodes` shows the change:
+
+```text
+NAME     STATUS                     ROLES    AGE   VERSION
+node-1   Ready,SchedulingDisabled   <none>   41d   v1.36.2
+node-2   Ready                      <none>   41d   v1.36.2
+```
+
+DaemonSet pods tolerate the unschedulable taint, so node-level agents such as log shippers and network plugins keep running on a cordoned node.
+
+Cordoning on its own is useful when a node is acting strangely and you want to stop it collecting more work while you investigate.
+
+## Drain: move everything off
+
+```sh
+kubectl drain node-1 --ignore-daemonsets
+```
+
+`kubectl drain` cordons the node first, then **evicts** every pod on it. An eviction isn't a plain delete. It goes through the Eviction API, which does two things a delete doesn't:
+
+- It respects each pod's **termination grace period**, so containers get a chance to finish requests and shut down cleanly.
+- It checks **PodDisruptionBudgets**. If evicting a pod would take an application below its budget, the API server refuses with `429 Too Many Requests`, and drain waits and tries again.
+
+Each evicted pod is gone for good. If it belongs to a controller such as a Deployment, the controller creates a replacement, and the scheduler puts it on a node that isn't cordoned. That's the point of draining: the work moves, and the node empties.
+
+When `drain` returns without an error, every pod it was responsible for has terminated, and it's safe to power off the machine.
+
+### What drain won't do without a flag
+
+Some pods can't move safely, so drain stops and asks:
+
+| Pod | Why drain stops | Flag to continue |
+|---|---|---|
+| Managed by a **DaemonSet** | Its controller would recreate it on the same node right away, since DaemonSets ignore the unschedulable taint | `--ignore-daemonsets` skips them, and they keep running |
+| **No controller** at all | Nothing would recreate it, so deleting it loses it for good | `--force` deletes it anyway |
+| Uses an **emptyDir** volume | That local data is deleted with the pod | `--delete-emptydir-data` |
+
+Mirror pods, the API's view of static pods that the kubelet runs from files on disk, are never deleted, because they can't be deleted through the API server.
+
+When drain refuses, it does so before evicting anything, but the node stays cordoned:
+
+```text
+node/node-1 cordoned
+error: unable to drain node "node-1" due to error: cannot delete Pods that declare no controller (use --force to override): default/debug, continuing command...
+There are pending nodes to be drained:
+ node-1
+```
+
+## PodDisruptionBudgets
+
+A **PodDisruptionBudget** (PDB) tells Kubernetes how much voluntary disruption an application can take. This one says at least 2 `web` pods must stay available:
+
+```yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: web
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: web
+```
+
+With 3 healthy replicas, one eviction is allowed. Once that pod is gone, the budget is used up, and the next eviction gets a `429` until the replacement is up and healthy. So a drain moves a protected application one pod at a time, and it never drops below 2.
+
+You can use `maxUnavailable: 1` instead of `minAvailable`. The docs recommend it, because it adjusts automatically when you scale the Deployment.
+
+<Figure title="Cordon and drain" caption="node-1 runs two web replicas, a log agent from a DaemonSet, and a debug pod nobody owns. Drain it with different flags. With the budget on, the second web eviction waits for the first replacement to be ready; turn it off and both go at once, dropping web to one serving pod. Cordon then scale up to see new pods avoid node-1.">
+  <DrainPlayground />
+</Figure>
+
+### When a drain gets stuck
+
+A budget can block a drain forever. If you set `minAvailable` equal to the replica count, or `maxUnavailable: 0`, no voluntary eviction is ever allowed, and draining a node that runs one of those pods never completes. That's by design.
+
+A broken application can cause the same thing. By default a PDB won't let you evict pods that are running but not yet healthy while the application is below budget, so a Deployment stuck in `CrashLoopBackOff` can hold up a drain. The docs recommend setting `unhealthyPodEvictionPolicy: AlwaysAllow` on your PDBs, so pods that never became healthy can always be evicted:
+
+```yaml
+spec:
+  minAvailable: 2
+  unhealthyPodEvictionPolicy: AlwaysAllow
+```
+
+If you're already stuck, pause whatever is draining, find out why the application isn't healthy, and only then consider deleting the pod directly, which skips the budget.
+
+## Uncordon: back in service
+
+```sh
+kubectl uncordon node-1
+```
+
+```text
+node/node-1 uncordoned
+```
+
+The node accepts new pods again. Pods don't move back on their own: the replacements stay where they landed, and node-1 fills up as new pods are scheduled. If you replaced the machine instead of rebooting it, delete the old Node object rather than uncordoning it.
+
+## Draining many nodes
+
+Drain one node per `kubectl drain` command. You can run several drains in parallel for different nodes, and they still respect PDBs together: with 3 replicas and `minAvailable: 2`, only one of those pods is down at a time across all the drains.
+
+kubectl isn't the only client of the Eviction API. Any tool that drains nodes through it, such as an upgrade or autoscaling tool, gets the same answers from your budgets, so a PDB on anything that matters protects it from every planned disruption, not only the ones you run by hand.
+
+## Key takeaways
+
+- `cordon` adds the unschedulable taint. New pods go elsewhere, and existing pods stay.
+- `drain` cordons, then evicts pods through the Eviction API, honouring grace periods and PodDisruptionBudgets.
+- DaemonSet pods need `--ignore-daemonsets`, and pods with no controller need `--force`, which loses them.
+- A PDB makes drains move an application one safe step at a time. Set `AlwaysAllow` for unhealthy pods so a broken app can't block maintenance.
+- `uncordon` reopens the node. Nothing moves back on its own.

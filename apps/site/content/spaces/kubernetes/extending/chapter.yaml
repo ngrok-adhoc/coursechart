@@ -1,0 +1,9 @@
+title: Extending Kubernetes
+icon: bot
+group: further
+order: 11
+groups:
+  machinery: { title: How they work, icon: bot }
+  building: { title: Building one, icon: hammer, color: "#ffa95f" }
+links:
+  - { topic: custom-resources, position: [0, -220] }

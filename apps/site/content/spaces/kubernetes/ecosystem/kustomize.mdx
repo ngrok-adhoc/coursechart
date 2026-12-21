@@ -1,0 +1,196 @@
+---
+title: Kustomize
+summary: Patch plain YAML per environment without templates.
+kind: topic
+icon: blend
+builds_on: [applying]
+related: [helm, configmaps]
+group: packaging
+position: [150, 0]
+sources:
+  - title: Declarative Management of Kubernetes Objects Using Kustomize
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/
+  - title: Kustomize reference (kubectl book)
+    url: https://kubectl.docs.kubernetes.io/references/kustomize/
+  - title: Kustomization file fields
+    url: https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/
+  - title: Kustomize components
+    url: https://kubectl.docs.kubernetes.io/guides/config_management/components/
+  - title: kubernetes-sigs/kustomize
+    url: https://github.com/kubernetes-sigs/kustomize
+---
+
+You have one app and three environments. Dev runs one replica with debug logging, staging matches prod but smaller, and prod runs three replicas of a pinned image in its own namespace. The manifests are 95% the same. Copying them three times means every fix has to be made three times, and they drift.
+
+<Term to="kubernetes/helm">Helm</Term> solves this with templates: turn the parts that vary into `{{ .Values }}` expressions. **Kustomize** takes the other road. Your manifests stay plain, valid Kubernetes YAML that you could `kubectl apply` as they are. Each environment then describes only how it differs, and Kustomize applies those differences to produce the final objects. There are no variables and no template language.
+
+Kustomize is a Kubernetes SIG project, and it's built into `kubectl`:
+
+```sh
+kubectl kustomize overlays/prod      # print what the directory produces
+kubectl apply -k overlays/prod       # build it and apply it
+kubectl diff -k overlays/prod        # what would change in the cluster
+```
+
+The standalone `kustomize` binary has the same `build` command and is often newer than the copy built into kubectl. `kubectl version --client` shows which Kustomize version yours bundles.
+
+## Bases and overlays
+
+Everything starts from a `kustomization.yaml`. The simplest one just lists files:
+
+```yaml
+# base/kustomization.yaml
+resources:
+  - deployment.yaml
+  - service.yaml
+```
+
+That directory is a **base**: plain manifests that work on their own. An **overlay** is another directory whose `kustomization.yaml` lists the base as a resource and adds changes on top:
+
+```
+base/
+  deployment.yaml
+  service.yaml
+  kustomization.yaml
+overlays/
+  dev/
+    kustomization.yaml
+  prod/
+    kustomization.yaml
+    replicas.yaml
+```
+
+```yaml
+# overlays/prod/kustomization.yaml
+resources:
+  - ../../base
+namespace: shop-prod
+namePrefix: prod-
+labels:
+  - pairs:
+      env: prod
+images:
+  - name: ghcr.io/acme/web
+    newTag: 1.4.2
+patches:
+  - path: replicas.yaml
+configMapGenerator:
+  - name: web-config
+    behavior: merge
+    literals:
+      - LOG_LEVEL=warn
+```
+
+The base knows nothing about its overlays, so one base can feed any number of them. A base can also be a directory in another Git repository, pinned to a tag:
+
+```yaml
+resources:
+  - https://github.com/acme/platform//deploy/base?ref=v1.8.0
+```
+
+<Figure title="One base, two overlays" caption="Build the base and each overlay. Every value an overlay changed is coloured by the line that changed it. Tap a line in the kustomization to comment it out, and change LOG_LEVEL to watch the ConfigMap's name and the reference to it change together.">
+  <KustomizeOverlay />
+</Figure>
+
+## What a kustomization can do
+
+The fields fall into three groups.
+
+**Cross-cutting fields** change every resource at once:
+
+| Field | Effect |
+|---|---|
+| `namespace` | Sets the namespace on every namespaced resource |
+| `namePrefix`, `nameSuffix` | Renames every resource, and updates references to them |
+| `labels` | Adds labels. With `includeSelectors: true` they also go into selectors, which you can't change on an existing Deployment |
+| `commonAnnotations` | Adds annotations |
+| `images` | Changes an image's name, tag or digest wherever it's used, without a patch |
+| `replicas` | Sets the replica count of named workloads |
+
+The rename is smarter than it looks. When `namePrefix` turns `web` into `prod-web`, Kustomize also updates the places that refer to it by name, such as a Deployment's `configMapRef` or an Ingress backend.
+
+**Generators** create ConfigMaps and Secrets from files, `.env` files or literals:
+
+```yaml
+configMapGenerator:
+  - name: web-config
+    files:
+      - application.properties
+secretGenerator:
+  - name: db
+    envs:
+      - db.env
+```
+
+A generated ConfigMap gets a hash of its contents added to its name, such as `web-config-8mbdf7882g`, and every reference to `web-config` is rewritten to match. Change the data and the name changes, so the Deployment's pod template changes, so the Deployment rolls out new pods that read the new config. A plain ConfigMap edit wouldn't restart anything. See <Term to="kubernetes/configmaps">ConfigMaps</Term> for why.
+
+**Patches** change specific fields of specific resources. A strategic merge patch looks like a fragment of the object:
+
+```yaml
+# overlays/prod/replicas.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  template:
+    spec:
+      containers:
+        - name: web            # containers are merged by name, not replaced
+          resources:
+            limits:
+              memory: 512Mi
+```
+
+A JSON 6902 patch names exact operations and paths, which is useful for lists that don't merge by key:
+
+```yaml
+patches:
+  - target:
+      kind: Deployment
+      name: web
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --verbose
+```
+
+Patches can also target many resources at once by kind, label selector or annotation selector. The docs recommend small patches that each do one thing.
+
+## Components
+
+Overlays form a tree: each one builds on a base. Some features don't fit a tree, such as "turn on the metrics sidecar" or "use the external database", where any environment might want any combination. A **component** is a reusable bundle of resources and patches with `kind: Component` that an overlay pulls in:
+
+```yaml
+# overlays/staging/kustomization.yaml
+resources:
+  - ../../base
+components:
+  - ../../components/external-db
+  - ../../components/metrics
+```
+
+## Helm or Kustomize?
+
+They solve the same problem from opposite ends, and they combine well.
+
+| | Helm | Kustomize |
+|---|---|---|
+| Source files | Go templates, which aren't valid YAML | Plain manifests you can apply directly |
+| How variation works | Values plugged into placeholders the chart author chose | Patches to any field, chosen by whoever uses it |
+| Changing something the author didn't expose | Fork the chart, or post-render | Write a patch |
+| Packaging and versioning | Charts with versions, in repositories or OCI registries | Directories in Git, pinned with `?ref=` |
+| Install state | A release with revisions, stored in the cluster | None. It only prints YAML |
+| Lifecycle hooks, dependencies | Yes | No |
+| Built into kubectl | No | Yes |
+
+A common split is to install third-party software with Helm, because its author maintains the chart, and to manage your own services with Kustomize, because you own the YAML anyway. They also meet in the middle: Kustomize can inflate a Helm chart with the `helmCharts` field when run with `--enable-helm`, and Helm can pipe a chart's output through Kustomize as a post-renderer. Argo CD and Flux render both, as <Term to="kubernetes/gitops">GitOps</Term> shows.
+
+## Key takeaways
+
+- Kustomize changes plain YAML with patches instead of templating it.
+- A base holds the shared manifests. Each overlay lists the base and adds only what differs.
+- Cross-cutting fields set namespace, names, labels and images everywhere, and renames update the references.
+- Generated ConfigMaps and Secrets get a content hash in their name, so changing config rolls out new pods.
+- Use `kubectl kustomize` to see the output and `kubectl apply -k` to apply it.

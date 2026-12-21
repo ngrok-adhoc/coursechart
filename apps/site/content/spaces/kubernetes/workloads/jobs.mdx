@@ -1,0 +1,193 @@
+---
+title: Jobs
+summary: Run pods to completion, once or on a schedule with CronJobs.
+kind: topic
+icon: list-checks
+builds_on: [pods]
+position: [-150, 400]
+sources:
+  - title: Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/job/
+  - title: Automatic Cleanup for Finished Jobs
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/
+  - title: Handling retriable and non-retriable pod failures with Pod failure policy
+    url: https://kubernetes.io/docs/tasks/job/pod-failure-policy/
+  - title: Indexed Job for Parallel Processing with Static Work Assignment
+    url: https://kubernetes.io/docs/tasks/job/indexed-parallel-processing-static/
+  - title: CronJob
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+  - title: Job API reference
+    url: https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/job-v1/
+---
+
+A <Term to="kubernetes/deployments">Deployment</Term> keeps pods running forever. A **Job** runs pods until some work is *done*: a database migration, a nightly report, a batch of images to resize. Each pod that exits with code 0 counts as a success. When enough pods have succeeded, the Job is complete and starts nothing more. When too many have failed, it gives up.
+
+## Writing a Job
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pi
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: pi
+          image: perl:5.34.0
+          command: ["perl", "-Mbignum=bpi", "-wle", "print bpi(2000)"]
+```
+
+```sh
+kubectl apply -f pi.yaml
+kubectl wait --for=condition=complete job/pi
+kubectl logs job/pi
+```
+
+The template is a normal <Term to="kubernetes/pods">pod</Term> spec with one restriction: `restartPolicy` must be `Never` or `OnFailure`, since `Always` would restart a finished task forever.
+
+The two choices fail differently. With `Never`, a failed container fails its pod, and the Job controller creates a *new* pod to retry. With `OnFailure`, the kubelet restarts the container inside the same pod, and the Job counts those restarts as retries. `Never` leaves every failed pod around for `kubectl logs`, which is why the docs suggest it while you debug.
+
+The Job labels its pods with `batch.kubernetes.io/job-name` and its own UID, and deleting the Job deletes its pods.
+
+## Completions and parallelism
+
+Two fields shape a Job:
+
+- `completions` is how many pods must succeed for the Job to be complete.
+- `parallelism` is how many pods may run at the same time.
+
+Both default to 1, which is the simple case: one pod, retried if it fails. Set `completions` to process a fixed number of items, and raise `parallelism` to get through them faster. The Job never runs more pods than it still needs, so with 6 completions, 5 successes and a parallelism of 3, only one pod runs.
+
+Leaving `completions` unset and setting `parallelism` makes a **work-queue Job**. The pods pull items from a queue you run, and the Job is done once any pod succeeds and the rest have finished; it starts no new pods after the first success.
+
+| Kind of Job | `completions` | `parallelism` | Done when |
+|---|---|---|---|
+| Single task | unset (1) | unset (1) | its pod succeeds |
+| Fixed count | *N* | any | *N* pods have succeeded |
+| Work queue | unset | *P* | one pod succeeds and the others finish |
+
+<Figure title="Job timeline" caption="Each row is a slot that runs one pod at a time, up to parallelism. Green pods succeeded, red ones failed, and the hatched band is the back-off before the next pod. Raise the failure rate until the Job runs out of retries.">
+  <JobRunner />
+</Figure>
+
+## Indexed Jobs
+
+By default every pod in a Job is interchangeable, so a pod has no way to know which part of the work is its own. Set `completionMode: Indexed` and each pod gets a number from 0 to `completions - 1`, in the `JOB_COMPLETION_INDEX` environment variable, a label, an annotation and its hostname. The Job is complete when every index has one successful pod, and a failed index is retried under the same number.
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: resize
+spec:
+  completions: 8
+  parallelism: 3
+  completionMode: Indexed
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: resize
+          image: resize:2.1
+          command: ["sh", "-c", "resize --shard $JOB_COMPLETION_INDEX --of 8"]
+```
+
+That turns a Job into a simple static sharding tool: pod 3 always handles shard 3, with no queue to run. Switch the figure to `Indexed` to see each index fill in.
+
+## Failures and back-off
+
+Pods fail for many reasons: a bug, a bad input, a node that disappears. A Job retries, but not forever. `backoffLimit`, 6 by default, is the number of retries it allows. With a limit of 4, the fifth failure marks the Job `Failed` with reason `BackoffLimitExceeded`, and the Job terminates any pods still running.
+
+Retries don't start immediately. The Job controller waits before creating each replacement pod, with an exponential back-off of 10 seconds, then 20, then 40, and so on, capped at ten minutes. A crash that happens instantly doesn't burn through the whole budget in a second.
+
+Not every failure deserves a retry. A **pod failure policy** lets you decide by exit code or pod condition:
+
+```yaml
+spec:
+  backoffLimit: 6
+  podFailurePolicy:
+    rules:
+      - action: FailJob
+        onExitCodes:
+          containerName: main
+          operator: In
+          values: [42]
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+```
+
+Here exit code 42 means a bug no retry will fix, so the whole Job fails at once. A pod that was evicted or preempted, which Kubernetes marks with a `DisruptionTarget` <Term to="kubernetes/conditions">condition</Term>, is retried without counting against `backoffLimit`. For Indexed Jobs, `backoffLimitPerIndex` gives each index its own retry budget, so one bad shard can't use up the retries of the others.
+
+## Deadlines, cleanup and suspending
+
+- `activeDeadlineSeconds` caps the whole Job's run time, however many pods it has used. When it passes, the Job fails with reason `DeadlineExceeded`. It takes precedence over `backoffLimit`.
+- `ttlSecondsAfterFinished` deletes the Job, and with it its pods, that many seconds after it completes or fails. Without it, finished Jobs and their pods stay until someone deletes them.
+- `suspend: true` pauses a Job. Running pods are terminated and don't count as completions, and setting it back to `false` resumes the Job.
+
+A failed Job stays failed: `restartPolicy` applies to pods, not to the Job. To try again, delete it and create it again.
+
+## On a schedule: CronJobs
+
+A **CronJob** creates a new Job at each time on a schedule, like one line of a Unix crontab. It's how you run backups, reports and cleanups. The CronJob only creates Jobs; each Job then runs its pods exactly as above.
+
+```yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly-report
+spec:
+  schedule: "0 3 * * *"
+  timeZone: Europe/Berlin
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: report
+              image: report:3.0
+```
+
+The `schedule` has five fields: minute, hour, day of month, month and day of week. `0 3 * * *` means 03:00 every day, `*/15 * * * *` every fifteen minutes, and macros such as `@hourly` and `@daily` work too. Without `timeZone`, the schedule follows the time zone of the controller manager in the <Term to="kubernetes/control-plane">control plane</Term>, so set it explicitly. `jobTemplate` is a Job spec without `apiVersion` and `kind`.
+
+The interesting question is what happens when a run is still going at the next scheduled time. That's `concurrencyPolicy`:
+
+- `Allow`, the default, starts the new Job anyway, so slow runs can pile up.
+- `Forbid` skips the new run while the previous one is active.
+- `Replace` stops the running Job and starts the new one in its place.
+
+<Figure title="CronJob concurrency" caption="Ten minutes of a CronJob scheduled every minute, where some runs take longer than a minute. Switch the policy and play it. Under Forbid, compare no starting deadline with a 20 second one.">
+  <CronJobPolicy />
+</Figure>
+
+`Forbid` has a subtlety the figure shows. A schedule missed because the previous run was busy isn't forgotten: when that run ends, the CronJob starts the most recent missed one late. `startingDeadlineSeconds` caps how late a run may start before it's skipped for good. A backup that runs twice a day might accept starting 8 hours late, but no later.
+
+Two more things are worth knowing:
+
+- The controller only promises *about* one Job per scheduled time. In rare cases it creates two or none, so make your Jobs idempotent: running one twice must be safe.
+- `suspend: true` stops new runs without touching ones already running. The history limits keep the last 3 successful and 1 failed Job by default, so you can still read their logs.
+
+```sh
+kubectl get cronjobs
+kubectl create job --from=cronjob/nightly-report report-now
+kubectl patch cronjob nightly-report -p '{"spec":{"suspend":true}}'
+```
+
+`kubectl create job --from=cronjob/…` runs one Job from the CronJob's template right now, which is the easiest way to test a schedule you don't want to wait for.
+
+## Key takeaways
+
+- A Job runs pods until `completions` of them succeed, with at most `parallelism` running at once.
+- Its pods must use `restartPolicy: Never` or `OnFailure`, and failures are retried with growing back-off until `backoffLimit` runs out.
+- Indexed Jobs give each pod a stable index, so pods can split a task without a queue.
+- Use a pod failure policy to fail fast on bugs and to retry disruptions for free, and `ttlSecondsAfterFinished` to clean up.
+- A CronJob creates a Job per scheduled time. `concurrencyPolicy` decides what happens when runs overlap, and `startingDeadlineSeconds` how late a run may start.

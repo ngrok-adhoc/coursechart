@@ -1,0 +1,151 @@
+---
+title: Kubernetes objects
+summary: "Every resource has the same shape: kind, metadata, spec and status, reconciled by controllers."
+kind: landmark
+icon: braces
+builds_on: [cluster]
+position: [0, 0]
+sources:
+  - title: Objects in Kubernetes
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/
+  - title: The Kubernetes API
+    url: https://kubernetes.io/docs/concepts/overview/kubernetes-api/
+  - title: Kubernetes API Concepts
+    url: https://kubernetes.io/docs/reference/using-api/api-concepts/
+  - title: Controllers
+    url: https://kubernetes.io/docs/concepts/architecture/controller/
+  - title: Kubernetes Object Management
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/object-management/
+  - title: ObjectMeta API reference
+    url: https://kubernetes.io/docs/reference/kubernetes-api/common-definitions/object-meta/
+  - title: Kubernetes API Conventions
+    url: https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md
+---
+
+Everything you tell Kubernetes, you tell it by creating an **object**. A Deployment, a Service, a Pod, a Namespace, even a Node: each is a record stored by the API server in the <Term to="kubernetes/control-plane">control plane</Term>. The docs call an object a *record of intent*. Once it exists, the cluster keeps working to make the world match it, for as long as it exists.
+
+That makes the API the whole interface. `kubectl`, dashboards, CI pipelines and the cluster's own components are all clients that read and write the same objects over HTTP. Learn the shape of one object and you can read all of them.
+
+## Every object has the same shape
+
+Open any object and you find the same five top-level fields:
+
+| Field | What it holds | Who writes it |
+|---|---|---|
+| `apiVersion` | The API group and version the type belongs to | You |
+| `kind` | The type of object, such as `Deployment` | You |
+| `metadata` | Identity and bookkeeping: name, namespace, labels, uid and more | You, then the API server adds to it |
+| `spec` | The state you want | You |
+| `status` | The state the cluster last observed | The controller for that type |
+
+`apiVersion`, `kind`, `metadata` and `spec` are the required fields of a manifest. `status` is never yours to write: anything you put there is dropped.
+
+What you send and what the cluster stores are different documents. The API server fills in a uid, a resourceVersion, a creation time and defaults for every field you left out, and the controller adds status. Compare the two:
+
+<Figure title="Anatomy of an object" caption="Tap any line to see what it means and who writes it. Switch to Cluster stores to see what the API server and the Deployment controller add.">
+  <ObjectExplorer />
+</Figure>
+
+A few types break the pattern. A ConfigMap or a Secret has `data` instead of `spec`, because there is nothing to reconcile: what you write is what exists. The API conventions allow that for objects whose state cannot drift from what you asked for.
+
+## Kinds, groups and versions
+
+`apiVersion` is a group and a version joined by a slash. Deployments are `apps/v1`: the `apps` group, version `v1`. The oldest types, such as Pod, Service, ConfigMap and Namespace, live in the **core** group, which has no name, so their apiVersion is just `v1`.
+
+Groups let Kubernetes grow without one giant API. Versions let a type change shape over time: a new type usually starts as `v1alpha1`, moves to `v1beta1`, and settles at `v1`, where Kubernetes promises not to break it. The API server can serve one object through several versions at once and converts between them, because all of them are views of the same stored data.
+
+Each kind is served as a **resource**: a lowercase plural name in a URL. The path tells you the group, the version, the namespace and the name:
+
+```text
+/api/v1/namespaces/shop/pods/web-7f9c-x2k4q     # core group
+/apis/apps/v1/namespaces/shop/deployments/web   # apps group
+/apis/apps/v1/deployments                       # every namespace
+```
+
+You rarely type those paths, but `kubectl` builds exactly these requests. Two commands answer most questions about what a cluster serves:
+
+```sh
+kubectl api-resources                    # every kind, its group, short name and scope
+kubectl explain deployment.spec.replicas # the schema and docs for one field
+```
+
+`kubectl api-resources` lists everything the cluster knows, including types added by <Term to="kubernetes/custom-resources">custom resources</Term>, so it differs from cluster to cluster.
+
+## Spec is what you want, status is what is
+
+The split between `spec` and `status` is the core idea of the whole API. You write the **desired state** in `spec`: three replicas of this pod template. Controllers write the **current state** in `status`: three replicas exist, two are ready. The cluster's job is to close the gap.
+
+The two halves even have separate doors. Most types serve their status through a `/status` subresource, so a user can be allowed to edit `spec` and only read `status`, while the controller gets the opposite. A write to the main resource ignores status, and a write to `/status` ignores spec.
+
+Two counters tell you whether the halves line up:
+
+- `metadata.generation` goes up each time the spec changes.
+- `status.observedGeneration` is the generation the controller last acted on.
+
+When they differ, the status describes an older spec. The controller hasn't caught up with your change yet, so don't draw conclusions from the rest of the status. <Term to="kubernetes/conditions">Status and conditions</Term> covers how to read the rest.
+
+## The reconcile loop
+
+The part of Kubernetes that closes the gap is the **controller**. The docs compare it to a thermostat: you set the temperature you want, the thermostat measures the room, and it turns the heating on or off to move one toward the other. A controller never finishes. It keeps comparing and correcting for as long as it runs.
+
+Every controller follows the same loop:
+
+1. **Observe.** Read the object's spec, and look at the world it is responsible for.
+2. **Diff.** Compare what is wanted with what exists.
+3. **Act.** Make one round of changes, usually by creating, updating or deleting other objects through the API.
+4. **Report.** Write what it saw into the object's `status`.
+
+<Figure title="The reconcile loop" caption="A ReplicaSet controller keeping pods in line with spec.replicas. Click + and − several times quickly, kill pods, or stop the controller and watch observedGeneration fall behind.">
+  <ReconcileLoop />
+</Figure>
+
+Three things in that figure hold for every controller in Kubernetes.
+
+**Controllers are level-based, not edge-based.** The controller reacts to the *current* spec, not to the history of edits. Change replicas from 2 to 5 and then to 3 before it looks, and it goes straight to 3. It never has to visit 5. A controller that missed an event, crashed or restarted still does the right thing on its next pass, because everything it needs is in the current state.
+
+**Controllers mostly act through the API.** The ReplicaSet controller never starts a container. It creates Pod objects. The scheduler, another controller, notices pods without a node and assigns one. The kubelet on that node notices a pod assigned to it and starts the containers. A <Term to="kubernetes/deployments">Deployment</Term> sits one level higher still: its controller manages <Term to="kubernetes/replicasets">ReplicaSets</Term>, which manage pods. Each controller watches one kind of object and writes another, and the chain does the work.
+
+**Controllers don't poll blindly.** They **watch** the API server, which streams every change to the objects they care about, so they react within moments. The resourceVersion on every object is what lets a watch resume exactly where it left off.
+
+## Declarative, not imperative
+
+Because controllers converge on whatever the spec says, you manage Kubernetes by describing the end state instead of issuing steps. That is the difference between these:
+
+```sh
+# Imperative: tell the cluster what to do
+kubectl create deployment web --image=nginx:1.27
+kubectl scale deployment web --replicas=3
+
+# Declarative: tell the cluster what should exist
+kubectl apply -f web.yaml
+```
+
+With `kubectl apply`, the file is the source of truth. Run it twice and the second run changes nothing. Edit the file and apply again, and `kubectl` sends a patch instead of the whole object, so fields that other writers set and your file doesn't mention survive. Check what an apply would do before you run it:
+
+```sh
+kubectl diff -f web.yaml
+```
+
+Keeping manifests in Git and applying them is how most teams run production clusters. Imperative commands are still handy for experiments and one-off fixes.
+
+## Reading an object back
+
+To see the full stored object, ask for it as YAML:
+
+```sh
+kubectl get deployment web -o yaml
+```
+
+You'll see everything from the figure above: the generated metadata, the defaulted spec and the live status. `kubectl` hides one more field by default, `metadata.managedFields`, which records which client last set which field. Add `--show-managed-fields` to see it.
+
+For a readable summary instead of raw YAML, `kubectl describe deployment web` prints the same object along with recent events. Neither command changes anything, so use them freely.
+
+The details of `metadata` are big enough for their own lesson: <Term to="kubernetes/metadata">Object metadata</Term> covers names, labels, owner references and how resourceVersion prevents lost updates.
+
+## Key takeaways
+
+- Every object has `apiVersion`, `kind` and `metadata`. Most also have `spec`, which you write, and `status`, which a controller writes.
+- `apiVersion` is group/version. The core group has no name, so its types use plain `v1`.
+- Controllers run a loop: observe, diff, act, report. They act on the current spec only, so skipped edits and restarts don't matter.
+- `metadata.generation` against `status.observedGeneration` tells you whether a status is about your latest change.
+- Describe the end state with `kubectl apply` and let controllers find the way there.

@@ -1,0 +1,13 @@
+title: Getting started
+icon: rocket
+order: 0
+route: true
+links:
+  - { topic: cluster, position: [0, 0], label: Meet Kubernetes }
+  - { topic: local-clusters, position: [280, 0], label: Create a cluster }
+  - { topic: kubectl, position: [280, 230], label: Talk to it }
+  - { topic: deployments, position: [0, 230], label: Deploy an app }
+  - { topic: debugging, position: [0, 460], label: Explore your app }
+  - { topic: services, position: [280, 460], label: Expose it }
+  - { topic: scaling, position: [280, 690], label: Scale it }
+  - { topic: rollouts, position: [0, 690], label: Update it }

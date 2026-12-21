@@ -1,0 +1,235 @@
+---
+title: kubectl
+summary: The command line tool for reading and changing everything in a cluster.
+kind: landmark
+icon: terminal
+builds_on: [cluster]
+position: [0, 0]
+sources:
+  - title: Command line tool (kubectl)
+    url: https://kubernetes.io/docs/reference/kubectl/
+  - title: kubectl Quick Reference
+    url: https://kubernetes.io/docs/reference/kubectl/quick-reference/
+  - title: Controlling Access to the Kubernetes API
+    url: https://kubernetes.io/docs/concepts/security/controlling-access/
+  - title: Kubernetes API Concepts
+    url: https://kubernetes.io/docs/reference/using-api/api-concepts/
+  - title: JSONPath Support
+    url: https://kubernetes.io/docs/reference/kubectl/jsonpath/
+  - title: Declarative Management of Kubernetes Objects Using Configuration Files
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/
+  - title: Server-Side Apply
+    url: https://kubernetes.io/docs/reference/using-api/server-side-apply/
+  - title: Kubectl user preferences (kuberc)
+    url: https://kubernetes.io/docs/reference/kubectl/kuberc/
+  - title: "Kubernetes v1.38 release: WebSocket streaming in kubectl"
+    url: https://kubernetes.io/blog/2026/12/16/kubernetes-v1-38-release/
+---
+
+`kubectl` is how most people touch a cluster. You list pods with it, read their logs, open a shell inside a container, and apply the YAML that describes your app. It feels like a remote control for the whole cluster, but it is really something simpler: a client for the Kubernetes API.
+
+kubectl never logs in to a <Term to="kubernetes/nodes">node</Term> or talks to a container runtime. Every command turns into one or more HTTPS requests to the <Term to="kubernetes/control-plane">API server</Term>, and everything kubectl prints comes back in the responses. Once you see that, the rest of this lesson, and most kubectl error messages, make sense.
+
+## Every command is an API request
+
+Before it sends anything, kubectl reads its <Term to="kubernetes/kubeconfig">kubeconfig</Term> to learn which API server to call, how to check that server's certificate, and which credentials to present. Then it builds a request. `kubectl get pods` becomes a `GET` on `/api/v1/namespaces/default/pods`, and `kubectl delete pod web` becomes a `DELETE` on `/api/v1/namespaces/default/pods/web`. The path names the resource type, the namespace and, for a single object, its name.
+
+Inside the API server, every request passes the same checkpoints in order:
+
+1. **Authentication** works out who is asking, from a client certificate or a token. If the request can't be authenticated, it's rejected with `401 Unauthorized`.
+2. **Authorization** decides whether that user may do this verb to this resource in this namespace. If no rule allows it, the answer is `403 Forbidden`.
+3. **Admission control** can change or reject requests that create, modify, delete or connect to objects. Plain reads skip it.
+
+A request that makes it through is validated and then read from or written to etcd, the cluster's store. A few commands go further. Logs and shells live on the node where the pod runs, so for `kubectl logs` and `kubectl exec` the API server reaches through to that node's kubelet and passes the stream back to you.
+
+<Figure title="From command to API call" caption="Pick a command and follow its requests. describe and apply send two. Untick RBAC to see where a forbidden request stops.">
+  <KubectlRoundTrip />
+</Figure>
+
+You can watch this happen. The `-v` flag sets kubectl's log level, and from level 6 it prints each request it sends with the response code and how long it took. Level 7 adds the request headers and level 8 the bodies.
+
+```sh
+kubectl get pods -v=6
+```
+
+If you ever want the raw API response without any formatting, `--raw` takes a path and prints what the server sends back:
+
+```sh
+kubectl get --raw /api/v1/namespaces/default/pods
+```
+
+`kubectl exec`, `attach`, `cp` and `port-forward` need a connection that stays open and carries data both ways. They upgrade their HTTP request to a WebSocket, which is why the response is `101 Switching Protocols` and not `200 OK`. As of Kubernetes v1.38, kubectl always tries WebSockets first and falls back to the older SPDY protocol only when something along the way can't handle them.
+
+## Reading the cluster
+
+Almost every kubectl command has the same shape:
+
+```sh
+kubectl [command] [TYPE] [NAME] [flags]
+```
+
+The command is the verb, such as `get`, `describe` or `delete`. The type is a resource type, and kubectl accepts the singular, the plural or the short name, so `pod`, `pods` and `po` all mean the same thing. Names are case sensitive. Leave the name out to act on every object of that type, or write `TYPE/NAME` to mix types in one command.
+
+```sh
+kubectl get pods                        # every pod in the current namespace
+kubectl get pod web                     # one pod
+kubectl get deploy,svc                  # two types at once
+kubectl get pods -n kube-system         # another namespace
+kubectl get pods -A                     # every namespace
+kubectl get pods -l app=web             # only pods with this label
+kubectl get pods --watch                # keep printing changes
+```
+
+Commands act on the namespace your current context points at, unless you pass `-n`. That one default causes a lot of "where did my pods go?" moments, and <Term to="kubernetes/contexts">contexts</Term> covers how to set it.
+
+`get` prints a short summary of objects. `describe` prints one object in detail, together with related information such as its recent events. That's why it sends more than one request, and why it's usually the first thing to run when a pod won't start:
+
+```sh
+kubectl describe pod web
+```
+
+Two commands help you find your way around the API itself. `kubectl api-resources` lists every resource type the cluster serves, with short names and whether it lives in a namespace. `kubectl explain` prints the documentation for any field, so you don't need a browser to remember what a field does:
+
+```sh
+kubectl api-resources
+kubectl explain pod.spec.containers.imagePullPolicy
+```
+
+## Choosing what kubectl prints
+
+By default `get` prints a table, and that table comes from the API server. kubectl asks for the `Table` format, and the server decides which columns a resource gets. Columns like `READY` and `AGE` aren't stored anywhere: the server works them out from fields in the object. For everything else, the `-o` flag picks a different view of the same <Term to="kubernetes/objects">object</Term>.
+
+<Figure title="One pod, eight outputs" caption="Each format reads different fields of the same stored object. The highlighted lines are the ones that end up in the output.">
+  <OutputFormats />
+</Figure>
+
+| Flag | Prints |
+|---|---|
+| `-o wide` | The table with extra columns, such as a pod's IP and node |
+| `-o name` | `type/name` only, one per line, for piping into other commands |
+| `-o yaml`, `-o json` | The whole object, with every field the server filled in |
+| `-o jsonpath='…'` | Only the fields a JSONPath expression selects |
+| `-o custom-columns=…` | A table with the columns you define |
+
+JSONPath is worth learning early, because it turns kubectl into a building block for scripts. Expressions sit inside braces. `[*]` walks every item in a list, `?()` filters, and `range` with `end` loops so you can print one line per item:
+
+```sh
+# The IP of one pod
+kubectl get pod web -o jsonpath='{.status.podIP}'
+
+# Every pod name in the namespace, on one line
+kubectl get pods -o jsonpath='{.items[*].metadata.name}'
+
+# One line per pod: its name, a tab, its node
+kubectl get pods -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.nodeName}{"\n"}{end}'
+```
+
+When a list is involved, the fields live under `.items`, because `kubectl get pods` returns a list object that wraps the pods. kubectl's JSONPath has no regular expressions. For anything more involved, use `-o json` and pipe the output into `jq`.
+
+`--sort-by` takes a JSONPath too, which is handy for spotting the pod that restarts most:
+
+```sh
+kubectl get pods --sort-by='.status.containerStatuses[0].restartCount'
+```
+
+## Changing the cluster
+
+kubectl can change things in two styles. **Imperative** commands say what to do: `kubectl create deployment`, `kubectl scale`, `kubectl delete`. They are quick for experiments and one-off fixes, but they leave no record of what the cluster should look like.
+
+The **declarative** style keeps that record in files. You write the objects you want in YAML, keep the files in version control, and hand them to `kubectl apply`. apply creates whatever doesn't exist yet and updates whatever does, so running it twice is safe:
+
+```sh
+kubectl apply -f web.yaml               # one file
+kubectl apply -f k8s/                   # every manifest in a directory
+```
+
+To update an object, plain `kubectl apply` reads the live object, works out what differs from your file, and sends only those differences as a patch. It stores the file it applied in the `kubectl.kubernetes.io/last-applied-configuration` annotation, so next time it can tell which fields you removed from the file and clear them on the server. Fields you never wrote, like a replica count an autoscaler changed, are left alone.
+
+Before you apply, look at what would change. `kubectl diff` asks the server to run the apply as a dry run and shows the difference from the live object:
+
+```sh
+kubectl diff -f web.yaml
+```
+
+The `--dry-run` flag does the same for any change. `--dry-run=server` sends the request through authorization, admission and validation without saving anything. `--dry-run=client` doesn't contact the server at all, which makes it a quick way to generate YAML to start from:
+
+```sh
+kubectl create deployment web --image=nginx:1.27 --dry-run=client -o yaml > web.yaml
+```
+
+There is a newer way to apply. With `--server-side`, the API server does the merge itself and records which tool or person owns each field, so if two of them try to set the same field, you get a conflict instead of a silent overwrite. Plain `kubectl apply` still applies on the client side by default, and kubectl's maintainers suggest switching the default to server-side.
+
+```sh
+kubectl apply --server-side -f web.yaml
+```
+
+Pick one style per object. `create` and `replace` don't keep the last-applied annotation, so mixing them with `apply` for the same object leaves apply unable to work out what you removed.
+
+`kubectl delete` removes objects by name, by label, or by the files that created them. Its output names the namespace, which is a useful last check that you were where you thought you were:
+
+```sh
+kubectl delete -f web.yaml
+kubectl delete pod web
+# pod "web" deleted from default namespace
+```
+
+## Working with running pods
+
+A few commands reach into a running <Term to="kubernetes/pods">pod</Term>. They're the ones you'll lean on when something is broken.
+
+```sh
+kubectl logs web                        # what the container wrote to stdout and stderr
+kubectl logs web -c agent               # pick a container in a multi-container pod
+kubectl logs web --previous             # the container that crashed before this one
+kubectl logs -f deploy/web              # follow the logs of one pod in a Deployment
+
+kubectl exec web -- ls /                # run one command
+kubectl exec -it web -- sh              # open an interactive shell
+
+kubectl port-forward pod/web 8080:80    # localhost:8080 now reaches port 80 in the pod
+kubectl cp web:/etc/nginx/nginx.conf ./nginx.conf
+```
+
+The `--` in `exec` separates kubectl's flags from the command to run in the container, and it's required. `-i` keeps stdin open and `-t` allocates a terminal, which together give you a working shell.
+
+`--previous` is the one to remember for a container stuck in `CrashLoopBackOff`: the current container may not have logged anything yet, but the one that just crashed probably did. If an image has no shell at all, `kubectl debug` can add a temporary debugging container to a running pod:
+
+```sh
+kubectl debug -it web --image=busybox:1.36
+```
+
+## Making kubectl yours
+
+You'll type `kubectl` thousands of times, so set up shell completion and the short alias the docs suggest:
+
+```sh
+source <(kubectl completion bash)        # or zsh, fish
+alias k=kubectl
+complete -o default -F __start_kubectl k
+```
+
+kubectl also reads a preferences file, `~/.kube/kuberc`, which is in beta. It holds command aliases and default flags, and unlike a kubeconfig it never contains cluster addresses or credentials. This one makes `kubectl apply` use server-side apply and makes `kubectl delete` ask before it deletes:
+
+```yaml
+apiVersion: kubectl.config.k8s.io/v1beta1
+kind: Preference
+defaults:
+  - command: apply
+    options:
+      - name: server-side
+        default: "true"
+  - command: delete
+    options:
+      - name: interactive
+        default: "true"
+```
+
+A flag you type always beats a default from kuberc, so `kubectl delete pod web --interactive=false` still deletes without asking.
+
+## Key takeaways
+
+- kubectl is an API client. Each command becomes HTTPS requests to the API server, and `-v=6` shows them.
+- Requests pass authentication (401) and authorization (403). Anything that isn't a plain read also passes admission. Then the API server reads or writes etcd, or reaches the kubelet for logs and exec.
+- `get` summarizes, `describe` explains, and `-o` chooses the view: `wide`, `yaml`, `jsonpath` or your own columns.
+- Keep your objects in files and change them with `kubectl apply`, checking first with `kubectl diff`.
+- `logs --previous`, `exec -it` and `port-forward` are the everyday tools for a misbehaving pod.

@@ -1,0 +1,182 @@
+---
+title: Services
+summary: One stable address in front of a changing set of pods.
+kind: landmark
+icon: waypoints
+builds_on: [pods]
+position: [0, 0]
+sources:
+  - title: Service
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
+  - title: EndpointSlices
+    url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+  - title: Virtual IPs and Service Proxies
+    url: https://kubernetes.io/docs/reference/networking/virtual-ips/
+  - title: Labels and Selectors
+    url: https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/
+  - title: Pod Lifecycle
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+---
+
+<Term to="kubernetes/pods">Pods</Term> come and go. A <Term to="kubernetes/deployments">Deployment</Term> replaces a crashed pod with a new one, scales from three pods to ten, and swaps every pod out during a rollout, and each new pod gets a new <Term to="networking/ip-addresses">IP address</Term>. So how does a frontend keep talking to its backend when the backend's addresses keep changing?
+
+A **Service** answers that. It gives a set of pods one name and one IP address that stay the same for as long as the Service exists. Clients connect to the Service, and Kubernetes forwards each connection to one of the pods behind it. The pods can change underneath as often as they like.
+
+## Picking pods with a selector
+
+A Service doesn't list its pods. It describes them with a **selector**: a set of labels, and every pod in the Service's namespace that carries all of them is a backend. Here a Deployment runs three pods labelled `app: web`, and a Service selects them:
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web          # the label the Service looks for
+    spec:
+      containers:
+        - name: web
+          image: example.com/web:1.0
+          ports:
+            - containerPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: shop
+spec:
+  selector:
+    app: web              # every pod with this label is a backend
+  ports:
+    - port: 80            # what clients connect to
+      targetPort: 8080    # where the pods listen
+```
+
+The Service and the Deployment only meet through that label. Nothing ties the Service to the Deployment itself, which is useful: a second Deployment whose pods also carry `app: web`, such as a canary of the next version, joins the same Service and takes a share of its traffic. It also means a typo in either label leaves the Service with no pods at all, and no error anywhere. Service selectors only match exact label values; the set-based selectors that Deployments accept, such as `In` and `NotIn`, don't work here.
+
+How `port` and `targetPort` relate, and why you might name ports instead of numbering them, has its own topic: <Term to="kubernetes/service-ports">Service ports</Term>.
+
+## Endpoints follow the pods
+
+A controller in the control plane watches every Service with a selector and keeps a list of the pods that match. It writes that list into **EndpointSlice** objects: each one holds up to 100 endpoints by default, with each pod's IP, the port to use, the node it runs on, and three conditions.
+
+| Condition | Means |
+|---|---|
+| `ready` | Send new connections here. The pod's `Ready` condition is true and it isn't shutting down. |
+| `serving` | The pod is ready, whether or not it is shutting down. |
+| `terminating` | The pod has been deleted and is on its way out. |
+
+**Readiness** is what keeps traffic away from pods that can't take it. A pod that is still starting, or whose readiness probe is failing, stays in the EndpointSlice but isn't ready, so the Service skips it. The pod isn't restarted, it just gets no traffic until the probe passes again. When a pod is deleted it is marked terminating at once, often before its containers have stopped, so new connections move to other pods while the old one finishes its work.
+
+<Figure title="A Service under load" caption="Requests from frontend pick a ready pod at random. Fail a pod's probe, delete one, scale, or switch the selector to a label no pod has, and watch the EndpointSlice and the traffic follow.">
+  <ServiceTraffic />
+</Figure>
+
+You can watch the same list on a real cluster:
+
+```sh
+kubectl get endpointslices -n shop -l kubernetes.io/service-name=web
+```
+
+```text
+NAME        ADDRESSTYPE   PORTS   ENDPOINTS                            AGE
+web-7xk2p   IPv4          8080    10.244.1.7,10.244.2.44,10.244.1.81   12m
+```
+
+If a Service isn't working, look here first. An empty list means the selector matches nothing, or every matching pod is unready.
+
+## How the cluster IP works
+
+When you create the Service, Kubernetes gives it a **cluster IP** from a range reserved for Services, such as `10.96.0.42`. That address isn't on any machine. No network interface has it, and nothing listens on it.
+
+Instead, every node runs **kube-proxy**, which watches Services and EndpointSlices and turns them into packet-rewriting rules in the node's kernel, usually with iptables or nftables. When a pod sends a packet to `10.96.0.42:80`, the rules on that pod's own node catch it, pick one of the ready endpoints, and rewrite the destination to that pod's IP and port. By default the pick is random for each new connection. The client's IP stays as it was, so the backend sees who is really calling.
+
+Because the rules sit on every node and only change the destination, there is no proxy box in the middle to overload or fail. The Service is a promise, kept by every node.
+
+Two settings change which pod a connection lands on. `sessionAffinity: ClientIP` sends every connection from one client IP to the same pod, for three hours by default. `internalTrafficPolicy: Local` only uses pods on the client's own node, and drops the traffic if there are none.
+
+## Service types
+
+A Service's `type` decides who can reach it. The types nest: each one adds a layer on top of the one before.
+
+| Type | Reachable from | What Kubernetes adds |
+|---|---|---|
+| `ClusterIP` | Inside the cluster only | A cluster IP. This is the default. |
+| `NodePort` | Anyone who can reach a node | A cluster IP, plus a port from 30000–32767 that every node listens on |
+| `LoadBalancer` | The internet, or your network | A node port, plus an external load balancer from your cloud provider |
+| `ExternalName` | Inside the cluster | No IP at all: a DNS alias to a name outside the cluster |
+
+A `NodePort` Service opens the same port on every node, even nodes that run none of its pods. Traffic that arrives on `192.168.0.11:31080` gets rewritten to a ready pod wherever it runs, just like traffic to the cluster IP.
+
+A `LoadBalancer` Service asks the cloud for a load balancer. Kubernetes first does everything a `NodePort` Service does, then the cloud controller manager creates the load balancer, points it at the node port on your nodes, and writes its address into the Service's status, where `kubectl get service` shows it as `EXTERNAL-IP`. Without a cloud provider or a load balancer add-on, that column stays `<pending>`.
+
+<Figure title="Service types, hop by hop" caption="Pick a type, then send a request from a pod inside the cluster or from your laptop outside it. The label on the packet shows its destination address after each hop.">
+  <ServiceTypes />
+</Figure>
+
+Most clusters keep most Services as `ClusterIP` and send outside traffic through one shared entry point instead, an Ingress or a Gateway, which routes HTTP requests to Services by host name and path.
+
+An `ExternalName` Service is the odd one out. It has no selector, no cluster IP and no proxying. Cluster DNS answers its name with a `CNAME` to another name:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: shop
+spec:
+  type: ExternalName
+  externalName: db.prod.example.com
+```
+
+Pods can connect to `db` and reach the database outside the cluster. If the database later moves into the cluster, you change the Service and leave the clients alone. Be careful with HTTP and TLS through `ExternalName`: the client sends the cluster name `db` in its `Host` header and TLS handshake, which the server outside may not recognise.
+
+## Headless Services
+
+Sometimes you don't want one address and a random pod. A database client may need to reach the primary, or every replica in turn. Set `clusterIP: None` and the Service becomes **headless**:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: db
+  namespace: data
+spec:
+  clusterIP: None
+  selector:
+    app: db
+  ports:
+    - name: postgres
+      port: 5432
+```
+
+A headless Service gets no cluster IP, and kube-proxy ignores it. The selector and EndpointSlices still work, but the result only shows up in DNS: the Service's name resolves to the IP of every ready pod, and the client chooses. StatefulSets use a headless Service to give each pod its own stable name, such as `db-0.db.data.svc.cluster.local`. <Term to="kubernetes/cluster-dns">Cluster DNS</Term> covers those names.
+
+## Services without selectors
+
+A Service can also leave out the selector. Then no EndpointSlices are created for it, and you write one yourself, listing any IPs you like, such as a database that runs outside the cluster. The EndpointSlice joins the Service through its `kubernetes.io/service-name` label. Clients use the Service exactly as they would any other, and you can later swap the hand-written endpoints for real pods without touching them.
+
+## Finding a Service
+
+Clients find Services by name, through <Term to="networking/dns">DNS</Term>. A pod in `shop` can connect to `http://web`, and a pod in any other namespace to `http://web.shop`. The cluster's DNS server watches the API and adds a record for every Service as it is created.
+
+The kubelet also sets environment variables such as `WEB_SERVICE_HOST` and `WEB_SERVICE_PORT` in each container for every Service in the pod's namespace. They're only set when a container starts, so a Service created later is missing from pods that were already running. Prefer DNS.
+
+## Key takeaways
+
+- A Service gives a set of pods one stable name and cluster IP. Its selector picks the pods by label.
+- The control plane keeps EndpointSlices in step with the matching pods. Only ready endpoints get traffic.
+- The cluster IP is virtual. kube-proxy's rules on every node rewrite each connection to a random ready pod.
+- `ClusterIP` is internal, `NodePort` adds a port on every node, and `LoadBalancer` adds a cloud load balancer on top.
+- A headless Service has no cluster IP. DNS hands out the pods' own IPs instead.
