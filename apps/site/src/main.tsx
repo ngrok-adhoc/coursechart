@@ -31,6 +31,7 @@ import * as rollouts from './components/rollouts'
 import * as config from './components/config'
 import * as ecosystem from './components/ecosystem'
 import * as security from './components/security'
+import * as ops from './components/ops'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -62,6 +63,7 @@ createRoot(document.getElementById('root')!).render(
         ...config,
         ...ecosystem,
         ...security,
+        ...ops,
       }}
       storageKey="coursechart-site:progress"
     />

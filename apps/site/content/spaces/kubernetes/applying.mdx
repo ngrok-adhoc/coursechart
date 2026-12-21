@@ -1,11 +1,144 @@
 ---
 title: Applying manifests
-summary: Apply YAML from a file, a URL or straight from your shell with a heredoc.
+summary: Apply YAML from a file, a directory, a URL or straight from your shell with a heredoc.
 kind: topic
 icon: file-input
 group: workflows
 builds_on: [kubectl]
 position: [-480, 900]
+sources:
+  - title: kubectl apply
+    url: https://kubernetes.io/docs/reference/kubectl/generated/kubectl_apply/
+  - title: Declarative Management of Kubernetes Objects Using Configuration Files
+    url: https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/
+  - title: kubectl Quick Reference
+    url: https://kubernetes.io/docs/reference/kubectl/quick-reference/
+  - title: Managing Workload Resources
+    url: https://kubernetes.io/docs/concepts/workloads/management/
+  - title: "Bash Reference Manual: Here Documents"
+    url: https://www.gnu.org/software/bash/manual/html_node/Redirections.html
 ---
 
-Coming soon: a lesson on applying manifests.
+`kubectl apply -f` takes manifests and makes the cluster match them. <Term to="kubernetes/kubectl">kubectl</Term> covers what apply does with a manifest once it has one: it reads the live object, works out the difference and sends a patch. This lesson is about the other half, where the manifest comes from. `-f` accepts a file, a directory, a URL, or `-` for whatever arrives on stdin, and each has its own habits and traps.
+
+## Four places -f reads from
+
+Whatever the source, kubectl does the same three things. It reads the bytes, splits them into separate objects wherever a line says `---`, and then applies each object with its own requests. The results come back one line per object.
+
+<Figure title="Where apply gets its YAML" caption="Pick a source and watch the three steps. For a directory, see which files are skipped and what -R changes. Tick the second run to see created turn into unchanged and configured.">
+  <ApplySources />
+</Figure>
+
+```sh
+kubectl apply -f web.yaml                       # a file
+kubectl apply -f web.yaml -f config.yaml        # several files
+kubectl apply -f k8s/                           # every .yaml, .yml and .json file in a directory
+kubectl apply -f k8s/ -R                        # and in its subdirectories
+kubectl apply -f https://example.com/web.yaml   # a URL
+kubectl apply -f -                              # stdin
+```
+
+Apply isn't transactional. Each object succeeds or fails on its own, so a typo in the third object leaves the first two applied. kubectl keeps going, prints every error at the end and exits non-zero. Fix the file and run apply again: objects that already match come back `unchanged`.
+
+## Files and directories
+
+One file can hold many objects. Keeping a Deployment, its Service and its ConfigMap in one file separated by `---` is common, and it keeps things that change together in one place.
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+# …
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+# …
+```
+
+A directory is read in file-name order, and objects are applied in the order they appear. Usually that doesn't matter, because controllers wait for what they need. It matters when an object can't be created before another exists. A namespaced object fails if its <Term to="security/namespaces">Namespace</Term> doesn't exist yet, and a <Term to="kubernetes/custom-resources">custom resource</Term> fails if its CRD hasn't been registered:
+
+```text
+Error from server (NotFound): error when creating "k8s/web.yaml": namespaces "shop" not found
+error: resource mapping not found for name: "web" namespace: "shop" from "k8s/monitor.yaml": no matches for kind "ServiceMonitor" in version "monitoring.coreos.com/v1"
+ensure CRDs are installed first
+```
+
+Name files so that foundations sort first, such as `00-namespace.yaml`, or apply the CRDs in a separate step. Only `.yaml`, `.yml` and `.json` files are read, so a README in the folder is fine, and subdirectories are skipped unless you add `-R`.
+
+If a directory has a `kustomization.yaml`, use `-k` in place of `-f`. kubectl runs the built-in <Term to="ecosystem/kustomize">Kustomize</Term> first and applies what it produces.
+
+## From a URL
+
+Given an `http://` or `https://` address, kubectl downloads the file from your machine and applies it as if it were local. Many projects publish their install manifests this way:
+
+```sh
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.8.0/components.yaml
+```
+
+The convenience has a cost. You're applying whatever that URL serves at that moment, with your permissions, and install manifests often create cluster-wide roles. Two habits help:
+
+- **Pin the version.** A URL with a release tag or commit gives the same bytes every time. One that points at `main` or `latest` can change between your staging and production installs.
+- **Look before you apply.** `kubectl diff -f URL` shows what would change, and `curl -fsSL URL | less` shows what you're about to trust.
+
+Other commands accept URLs too, such as `kubectl get -f URL` and `kubectl delete -f URL`, which removes exactly what the manifest created.
+
+## From stdin
+
+`-f -` reads from stdin, which lets you apply YAML that never touches the disk. It's how you connect kubectl to anything that prints manifests:
+
+```sh
+helm template web ./chart | kubectl apply -f -
+kustomize build overlays/prod | kubectl apply -f -
+```
+
+One pipeline is worth memorizing. `kubectl create` refuses to create something that already exists, which makes it awkward in scripts. Generate the YAML with a dry run and pipe it into apply, and you get a command that creates the object the first time and updates it after that:
+
+```sh
+kubectl create configmap web-config --from-file=config/ --dry-run=client -o yaml | kubectl apply -f -
+kubectl create secret generic db --from-literal=password="$DB_PASSWORD" --dry-run=client -o yaml | kubectl apply -f -
+```
+
+## The heredoc trick
+
+For a quick test object you don't want to save, type the YAML straight into your shell with a **heredoc**. `<<EOF` tells the shell to collect every line up to one that says only `EOF`, and feed those lines to the command's stdin:
+
+```sh
+kubectl apply -f - <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hello
+spec:
+  containers:
+  - name: hello
+    image: busybox:1.36
+    command: ["sh", "-c", "echo hello; sleep 3600"]
+EOF
+```
+
+`EOF` is only a convention: any word works, as long as the closing line matches it exactly, with nothing else on that line. `cat <<EOF | kubectl apply -f -` does the same thing and is common in docs.
+
+The trap is what the shell does to the text before kubectl reads it. With an unquoted delimiter, the shell treats the body like a double-quoted string, so every `$VAR`, `$(command)` and `` `command` `` is expanded on your machine. That's handy when you want it and a silent bug when the YAML contains a `$` meant for the container.
+
+<Figure title="What your shell does to a heredoc" caption="Switch the delimiter. Green values are what you meant, red ones were changed or left alone by mistake. Unquoted, the shell expands every $; quoted, none; escaped, only the ones you choose.">
+  <HeredocExpand />
+</Figure>
+
+| Delimiter | Expansion | Use it when |
+|---|---|---|
+| `<<EOF` | Every `$` is expanded by your shell | You want local variables in the YAML and it contains no other `$` |
+| `<<'EOF'` | None. kubectl gets exactly what you typed | The YAML has shell scripts, `$` in values, or you just want it literal |
+| `<<EOF` with `\$` | Only the `$` you didn't escape | You need both |
+
+`<<-EOF` also strips leading tab characters, so you can indent a heredoc inside a script. It strips tabs only, never spaces, and YAML indentation must be spaces, so indent the YAML with spaces and the surrounding script with tabs.
+
+## Key takeaways
+
+- `-f` reads a file, a directory, a URL or `-` for stdin. Each source is split at `---` and applied one object at a time.
+- Apply isn't transactional. Order files so Namespaces and CRDs come first, and rerun apply after a partial failure.
+- Directories read only `.yaml`, `.yml` and `.json` files, and need `-R` for subdirectories. Use `-k` for a kustomization.
+- Pin URLs to a version and diff them before you apply them.
+- An unquoted heredoc expands `$` on your machine. Quote the delimiter, `<<'EOF'`, unless you want that.
