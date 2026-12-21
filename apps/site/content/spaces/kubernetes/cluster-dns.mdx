@@ -6,6 +6,149 @@ icon: globe
 group: services
 builds_on: [services]
 position: [480, 740]
+sources:
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
+  - title: Kubernetes DNS-Based Service Discovery specification
+    url: https://github.com/kubernetes/dns/blob/master/docs/specification.md
+  - title: Customizing DNS Service
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-custom-nameservers/
+  - title: Debugging DNS Resolution
+    url: https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+  - title: Service
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
+  - title: StatefulSets
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+  - title: resolv.conf manual page
+    url: https://www.man7.org/linux/man-pages/man5/resolv.conf.5.html
 ---
 
-Coming soon: a lesson on cluster DNS.
+A <Term to="kubernetes/services">Service</Term> gives a set of pods a stable IP, but nobody wants to write `10.96.0.42` into their config. Inside a cluster you write `http://web` instead, and the cluster's own <Term to="networking/dns">DNS</Term> server turns the name into the address. This lesson covers the names Kubernetes publishes, how a pod's resolver expands short names, and why a lookup for an outside name can take four queries.
+
+## The cluster's DNS server
+
+Most clusters run **CoreDNS** as their DNS add-on: a few pods in the `kube-system` namespace, behind a Service that is still called `kube-dns` for compatibility with the DNS server it replaced. CoreDNS watches the Kubernetes API for Services and EndpointSlices, and answers queries for names in the cluster's domain, `cluster.local` by default, straight from what it sees. Anything outside that domain it forwards to the DNS servers the node itself uses.
+
+You can see both halves in its configuration, a Corefile kept in the `coredns` ConfigMap:
+
+```text
+.:53 {
+    kubernetes cluster.local in-addr.arpa ip6.arpa {
+       pods insecure
+       fallthrough in-addr.arpa ip6.arpa
+       ttl 30
+    }
+    forward . /etc/resolv.conf
+    cache 30
+    ...
+}
+```
+
+`kubernetes cluster.local` answers cluster names from the API. `forward . /etc/resolv.conf` sends every other name upstream. `cache 30` keeps answers for up to 30 seconds.
+
+When the kubelet starts a pod, it points the pod at CoreDNS by writing the pod's `/etc/resolv.conf`. For a pod in the `shop` namespace it looks like this:
+
+```text
+nameserver 10.96.0.10
+search shop.svc.cluster.local svc.cluster.local cluster.local
+options ndots:5
+```
+
+`nameserver` is the `kube-dns` Service's cluster IP. The `search` and `ndots` lines decide how short names are expanded, which the rest of this lesson is about.
+
+## The names Kubernetes publishes
+
+Every Service gets a name of the form `<service>.<namespace>.svc.cluster.local`. What it resolves to depends on the Service:
+
+| Service | The name resolves to |
+|---|---|
+| Normal, with a cluster IP | An `A` (or `AAAA`) record with the cluster IP |
+| Headless, `clusterIP: None` | One `A` record per *ready* pod, or `NXDOMAIN` when none are ready |
+| `ExternalName` | A `CNAME` to the external name |
+
+Named ports get **SRV** records too. For a port named `http` on TCP, `_http._tcp.web.shop.svc.cluster.local` returns the port number and the name to connect to, so a client can discover the port as well as the address. Unnamed ports have no SRV record, one more reason to <Term to="kubernetes/service-ports">name your ports</Term>.
+
+Pods can have names as well. A pod that sets `hostname` and a `subdomain` matching a headless Service in its namespace gets its own record, `<hostname>.<subdomain>.<namespace>.svc.cluster.local`. You rarely set these by hand: a StatefulSet does it for each of its pods, which is how `db-0`, `db-1` and `db-2` of a database each get a name that survives restarts.
+
+<Figure title="Anatomy of a cluster name" caption="Switch between the kinds of name. Hover or tap a part of the name to see what it means.">
+  <DnsNames />
+</Figure>
+
+## Short names and the search list
+
+Nobody types `web.shop.svc.cluster.local`. The pod's resolver fills in the rest from the `search` line: it appends each search domain in turn and asks CoreDNS until one of them exists.
+
+For a pod in `shop`, the lookup for `web` tries `web.shop.svc.cluster.local` first, which is the `web` Service in the pod's own namespace. That's why a short name always means *this namespace*. The same query from a pod in `default` tries `web.default.svc.cluster.local`, finds nothing, and carries on.
+
+To reach a Service in another namespace, add the namespace: `web.shop`. The resolver tries `web.shop.shop.svc.cluster.local`, which doesn't exist, then `web.shop.svc.cluster.local`, which does. The second search domain, `svc.cluster.local`, exists for exactly this.
+
+<Figure title="A lookup, query by query" caption="Pick a name and the namespace of the pod asking. Each row is one query to CoreDNS; the highlighted search domain is the one being tried.">
+  <DnsLookup />
+</Figure>
+
+## ndots and outside names
+
+The resolver doesn't always try the search list first. `ndots:5` sets the rule: a name with fewer than five dots is treated as possibly short, so the search domains go first and the name as written goes last. A name with five or more dots is tried as written first.
+
+Inside the cluster that works well, because short names are the common case. For names outside the cluster it costs extra round trips. `api.example.com` has two dots, so a pod in `shop` first asks for `api.example.com.shop.svc.cluster.local`, `api.example.com.svc.cluster.local` and `api.example.com.cluster.local`, gets `NXDOMAIN` three times, and only then asks for `api.example.com`. Many resolvers send an `AAAA` query alongside each `A` query, which doubles the count. CoreDNS answers the misses quickly from memory, but an app that calls an outside API in a hot path pays for them on every uncached lookup.
+
+Two ways to skip the search list:
+
+- **End the name with a dot.** `api.example.com.` is a fully qualified name, so the resolver asks for it once, as written. This works anywhere a name is accepted, though some HTTP clients and TLS libraries handle the trailing dot badly, so test it.
+- **Lower `ndots` for the pod**, through its `dnsConfig`. With `ndots: 2`, any name with two or more dots is tried as written first.
+
+```yaml
+spec:
+  dnsConfig:
+    options:
+      - name: ndots
+        value: "2"
+```
+
+Lowering `ndots` changes how cluster names resolve too. `web.shop.svc` has two dots, so it would now be sent upstream as written, fail there, and only then go through the search list. Keep cross-namespace names to the `web.shop` form, or use the full name.
+
+## DNS policies
+
+A pod's `dnsPolicy` decides where its `resolv.conf` comes from:
+
+| `dnsPolicy` | The pod's resolver uses |
+|---|---|
+| `ClusterFirst` | Cluster DNS, with the search list above. The default. |
+| `Default` | The node's own DNS settings, so cluster names don't resolve. Despite the name, it is not the default. |
+| `ClusterFirstWithHostNet` | Cluster DNS for a pod that uses the node's network with `hostNetwork: true`. Without it such a pod falls back to `Default`. |
+| `None` | Nothing from Kubernetes. You supply everything in `dnsConfig`. |
+
+`dnsConfig` works with any policy: its `nameservers`, `searches` and `options` are merged into what the policy generates.
+
+## When names don't resolve
+
+Start a throwaway pod and look a name up from inside the cluster:
+
+```sh
+kubectl run dnstest -it --rm --restart=Never --image=busybox:1.28 -- nslookup kubernetes.default
+```
+
+```text
+Server:    10.96.0.10
+Address 1: 10.96.0.10 kube-dns.kube-system.svc.cluster.local
+
+Name:      kubernetes.default
+Address 1: 10.96.0.1 kubernetes.default.svc.cluster.local
+```
+
+`kubernetes.default` is the API server's own Service, so it exists in every cluster. If it resolves but your Service doesn't, the problem is the name: check the namespace and the spelling, and remember that a short name only finds Services in the pod's own namespace. If nothing resolves, check that CoreDNS is running and reachable:
+
+```sh
+kubectl get pods -n kube-system -l k8s-app=kube-dns
+kubectl get endpointslices -n kube-system -l kubernetes.io/service-name=kube-dns
+kubectl exec -it <pod> -- cat /etc/resolv.conf
+```
+
+For a headless Service, an `NXDOMAIN` with the right name usually means no pod behind it is ready.
+
+## Key takeaways
+
+- CoreDNS answers `cluster.local` names from the Kubernetes API and forwards everything else upstream.
+- A Service is `<service>.<namespace>.svc.cluster.local`. Normal Services resolve to the cluster IP, headless ones to their ready pods' IPs, and named ports also get SRV records.
+- Short names resolve in the pod's own namespace. Add the namespace, as in `web.shop`, to reach another one.
+- With `ndots:5`, outside names try every search domain first. End them with a dot or lower `ndots` when that matters.

@@ -6,6 +6,119 @@ icon: plug
 group: services
 builds_on: [services]
 position: [700, 520]
+sources:
+  - title: Service
+    url: https://kubernetes.io/docs/concepts/services-networking/service/
+  - title: Service API reference
+    url: https://kubernetes.io/docs/reference/kubernetes-api/service-resources/service-v1/
+  - title: Pod API reference
+    url: https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/
+  - title: EndpointSlices
+    url: https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
+  - title: DNS for Services and Pods
+    url: https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/
 ---
 
-Coming soon: a lesson on service ports.
+One request to a <Term to="kubernetes/services">Service</Term> can pass through four port numbers before it reaches your app, and each one is set by a different field in a different object. Mixing them up is the most common reason a Service that looks right refuses every connection.
+
+## Four fields along one path
+
+Follow a request from outside the cluster into a container. It arrives at a node on the **nodePort**, is sent on as if it had come to the Service's **port**, lands on the pod at the **targetPort**, and is accepted by the app listening on its **containerPort**.
+
+<Figure title="Four ports, one request" caption="Pick a field to see where it sits on the path and which line of YAML sets it. The lines in the YAML are clickable too.">
+  <PortChain />
+</Figure>
+
+| Field | Set on | What it does |
+|---|---|---|
+| `nodePort` | Service | A port every node opens for the Service. Only `NodePort` and `LoadBalancer` Services have one. |
+| `port` | Service | The port clients use with the Service's name or cluster IP. Required. |
+| `targetPort` | Service | The port on each pod that gets the traffic. A number or a port name. Defaults to `port`. |
+| `containerPort` | Pod | The port a container listens on, with an optional name. |
+
+A few details trip people up:
+
+- **`port` and `targetPort` are independent.** Clients can call `web:80` while the pods listen on `8080`. If you leave `targetPort` out, it equals `port`, which is only right when the app really listens there.
+- **`containerPort` doesn't open anything.** The app decides what it listens on. Listing a port documents it, and leaving one out doesn't block it: any port the app listens on is reachable on the pod's IP. What the field does add is a *name* that other objects can refer to.
+- **`nodePort` comes from a fixed range**, 30000–32767 by default. Kubernetes picks a free one unless you set it, and then creating the Service fails if your number is taken or out of range.
+- **Every port is TCP unless you say otherwise.** Set `protocol: UDP` or `SCTP` on both the Service port and the container port when you need them.
+
+## Naming ports
+
+Both sides can name their ports. A Service with more than one port *must* name each one, so the ports can't be confused:
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: http       # a name, looked up in each pod
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+```
+
+And the pods name theirs:
+
+```yaml
+containers:
+  - name: web
+    image: example.com/web:1.0
+    ports:
+      - name: http
+        containerPort: 8080
+      - name: metrics
+        containerPort: 9100
+```
+
+When `targetPort` is a string, Kubernetes doesn't treat it as a number. For each pod behind the Service, it finds the container port with that name and uses *that pod's* number. The Service above sends `web:80` to port `8080` and `web:9090` to port `9100`, but the Service file never says so.
+
+Container port names have tight rules: at most 15 characters, only lowercase letters, digits and hyphens, at least one letter, and no hyphen at the start, at the end or next to another. Each name must be unique within the pod. Service port names are DNS labels, so `web` and `123-abc` are fine and `123_abc` and `-web` are not.
+
+## Numbered vs named
+
+With a numbered `targetPort`, the Service and the pods have to agree on a number, and that agreement lives in two files. Change the port in the app and the Deployment, forget the Service, and every request is refused. Worse, during a rollout old and new pods run side by side, and a single number can only be right for one of them.
+
+A named `targetPort` moves the number into the pod, the one place that knows it. Old pods say `http` is `8080`, new pods say it is `9090`, and the Service sends each pod's traffic to its own number. Nothing else needs to change, and the rollout is safe at every step.
+
+<Figure title="Rolling out a new port" caption="Version 2 of the app listens on 9090 instead of 8080. Roll it out with a numbered targetPort, then switch to the named one, and roll back and forth. Mid-rollout, the named port splits the endpoints into one EndpointSlice per port number.">
+  <ServicePorts />
+</Figure>
+
+You can see the lookup in the EndpointSlices. Each slice holds one set of ports, so while old and new pods use different numbers for `http`, the Service has two slices, one per number, and kube-proxy sends each connection to the right port for the pod it picks.
+
+Named ports help in other places too. Readiness and liveness probes accept a port name, so the probe follows the app to its new port with no extra edit. And cluster DNS publishes an SRV record for each named Service port, so a client can look up `_http._tcp.web.shop` and get back the port number along with the name. <Term to="kubernetes/cluster-dns">Cluster DNS</Term> shows how.
+
+Names also say what a port is *for*: `metrics` tells a reader more than `9100`.
+
+## When a port is wrong
+
+A wrong port rarely shows as an error in the Service itself. The Service exists, has endpoints, and gets a cluster IP; connections just fail. Check the chain from the outside in:
+
+```sh
+kubectl get service web            # PORT(S) shows port, and nodePort if any: 80:31080/TCP
+kubectl describe service web       # TargetPort, and the Endpoints with the ports they resolved to
+kubectl get pod web-6c9f-x2k4q -o jsonpath='{.spec.containers[*].ports}'
+```
+
+If `describe` shows endpoints on a port the app doesn't listen on, fix `targetPort` or the container port's name. A named `targetPort` must match the container port's name exactly, so compare the spelling on both sides.
+
+To test the Service without the rest of the network in the way, forward a local port to it and call it from your machine:
+
+```sh
+kubectl port-forward service/web 8080:80
+curl http://localhost:8080
+```
+
+## Key takeaways
+
+- `nodePort` is on every node, `port` is on the Service, `targetPort` is on each pod, and `containerPort` documents and names what the app listens on.
+- `targetPort` defaults to `port`. Set it whenever your app listens somewhere else.
+- A Service with several ports must name them all.
+- Point `targetPort` at a name, and each pod supplies its own number. Port changes and mixed rollouts then just work.
