@@ -33,6 +33,7 @@ import * as ecosystem from './components/ecosystem'
 import * as security from './components/security'
 import * as ops from './components/ops'
 import * as resources from './components/resources'
+import * as traffic from './components/traffic'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -66,6 +67,7 @@ createRoot(document.getElementById('root')!).render(
         ...security,
         ...ops,
         ...resources,
+        ...traffic,
       }}
       storageKey="coursechart-site:progress"
     />

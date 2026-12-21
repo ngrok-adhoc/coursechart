@@ -1,12 +1,97 @@
 ---
 title: Session affinity
-summary: Send one client to the same pod every time, and why it is rarely free.
+summary: Send one client to the same pod every time, and why the client's IP is a weak way to do it.
 kind: detail
 icon: pin
 group: services
 builds_on: [services]
 optional: true
 position: [920, 740]
+sources:
+  - title: Virtual IPs and Service Proxies
+    url: https://kubernetes.io/docs/reference/networking/virtual-ips/
+  - title: Service API reference
+    url: https://kubernetes.io/docs/reference/kubernetes-api/service-resources/service-v1/
+  - title: Using Source IP
+    url: https://kubernetes.io/docs/tutorials/services/source-ip/
+  - title: "GEP-1619: Session Persistence"
+    url: https://gateway-api.sigs.k8s.io/geps/gep-1619/
+  - title: Gateway API v1.7.0 release notes
+    url: https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0
 ---
 
-Coming soon: a lesson on session affinity.
+A <Term to="kubernetes/services">Service</Term> spreads connections across its pods, and normally that's what you want. But some apps keep a user's state in the memory of one pod: a login session, a shopping cart, a half-finished upload. Send that user's next request to another pod and the state isn't there. **Session affinity**, also called sticky sessions, sends a client back to the same pod each time.
+
+## ClientIP on the Service
+
+A Service has one kind of affinity built in: by client IP address.
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector:
+    app: web
+  sessionAffinity: ClientIP
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: 10800
+  ports:
+    - port: 80
+      targetPort: 8080
+```
+
+`sessionAffinity` is `None` by default. With `ClientIP`, kube-proxy remembers which pod each source address went to and sends new connections from that address to the same pod. The memory lasts `timeoutSeconds` after the last connection, three hours by default. Windows nodes don't support the timeout.
+
+It works per connection, below HTTP. kube-proxy never sees cookies, users or requests, only source addresses. That's both why it is cheap and why it often picks the wrong key.
+
+<Figure title="Who sticks to what" caption="Three clients send requests; each square is one request, coloured by the pod that served it. Ben and Cy work in one office behind a shared NAT address. Try ClientIP with own IPs, then via an ingress, then a cookie set by the ingress, and delete web-b.">
+  <AffinityLab />
+</Figure>
+
+## Why the client IP is a weak key
+
+The address a Service sees is often not the user's:
+
+- **Shared addresses.** An office, a university or a mobile carrier puts thousands of users behind one NAT address. To the Service they are one client, so they all land on one pod while the others sit idle.
+- **Proxies in front.** Behind an <Term to="kubernetes/ingress">ingress</Term> or a Gateway, every request reaches the Service from the ingress controller's pods. `ClientIP` affinity then pins *all* users to one pod per controller replica. Many controllers skip the Service's cluster IP and pick pods themselves, and then the setting does nothing at all.
+- **Rewritten sources.** Traffic through a `NodePort` or `LoadBalancer` Service gets the node's address as its source unless `externalTrafficPolicy: Local` is set. <Term to="kubernetes/service-ports">Service ports</Term> follows the address along the path.
+- **Changing addresses.** A phone that moves from Wi-Fi to mobile data gets a new address and a new pod in the middle of a session.
+
+## Cookies at the ingress
+
+A proxy that reads HTTP can do better. On the first response it sets a cookie that names a backend pod, and on later requests it reads the cookie and goes straight there. Each browser gets its own pod, whatever its address, and the proxy can still spread new users evenly.
+
+The Ingress API has no field for this, so each controller offers it through its own annotations. The Gateway API has a design for it, still experimental: since v1.7, `sessionPersistence` lives on an `XBackend` resource that a route's `backendRefs` point at, instead of on the route itself. The shape may still change between releases.
+
+```yaml
+kind: XBackend                 # experimental channel, gateway.networking.x-k8s.io
+metadata:
+  name: web
+spec:
+  type: EndpointSelector
+  endpointSelector:
+    matchLabels:
+      app: web
+  sessionPersistence:
+    type: Cookie               # or Header
+    cookie:
+      name: web-session
+```
+
+Check what your controller supports before you rely on either.
+
+## Pods still go away
+
+Affinity is a preference, never a promise. When a pinned pod is deleted, by a scale-down, a node drain or a <Term to="kubernetes/rollouts">rollout</Term>, its clients move to another pod and whatever it held in memory is gone. A rollout replaces every pod, so every session moves at least once. Stickiness also skews load: a pod that holds a big office's sessions works harder than its neighbours.
+
+The durable fix is to keep session state out of the pod: in a database, a cache such as Redis, or a signed cookie on the client. Then any pod can serve any request, and affinity becomes an optimization, such as keeping a warm cache, instead of a requirement.
+
+## Key takeaways
+
+- `sessionAffinity: ClientIP` pins each source address to a pod for `timeoutSeconds`, three hours by default. The default is `None`.
+- Client IP is a weak key: NAT merges users, proxies in front make everyone one client, and addresses change.
+- Cookie-based affinity needs a proxy that reads HTTP, through controller annotations today. The Gateway API's version is experimental.
+- Pods come and go, so keep session state somewhere every pod can reach.
