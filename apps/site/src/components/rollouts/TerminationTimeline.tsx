@@ -108,7 +108,9 @@ function plan(grace: Grace, hook: Hook, app: App): Plan {
   if (killed) events.push({ at: killAt, text: 'kubelet: grace period over, SIGKILL', tone: 'bad' })
   else events.push({ at: exitAt, text: `container exited with code ${code}`, tone: code === 0 ? 'good' : 'warn' })
   const lost = [...outcomes.values()].filter((o) => o.outcome !== 'ok').length
-  events.push({ at: goneAt, text: `pod object deleted${lost ? `, ${lost} requests failed` : ', no requests failed'}`, tone: lost ? 'bad' : 'good' })
+  events.push({ at: goneAt, text: `pod object deleted${lost ? `, ${lost} request${lost === 1 ? '' : 's'} failed` : ', no requests failed'}`, tone: lost ? 'bad' : 'good' })
+
+  events.sort((a, b) => a.at - b.at)
 
   return { hookFor: overrun ? killAt : sleep, termAt, killAt, closeAt, exitAt, code, killed, goneAt, end: grace + 4, outcomes, events }
 }
@@ -230,7 +232,7 @@ export function TerminationTimeline() {
           <span className="ro-lane-label">kube-proxy, load balancer</span>
           <div className="ro-track">
             <Bar x={x} from={START} to={0} now={now} className="is-live" label="sending" />
-            <Bar x={x} from={0} to={PROPAGATION} now={now} className="is-lag" label="still sending" />
+            <Bar x={x} from={0} to={PROPAGATION} now={now} className="is-lag" label="lagging" />
             <Bar x={x} from={PROPAGATION} to={p.end} now={now} className="is-off" label="stopped" />
           </div>
         </div>

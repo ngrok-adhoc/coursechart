@@ -1,0 +1,411 @@
+/* Figures for the sidecar, init container and API lessons. They build on the shared .dg and .wl styles and reflow to phone widths. */
+.cx {
+  --cx-green: #6ee7a8;
+  --cx-amber: #ffc861;
+  --cx-bad: #ff6b7d;
+  min-width: 0;
+}
+.dg.cx * {
+  /* Commands must show != and >= as typed, not as the font's ligatures. Two classes, so it outranks rules that set the font shorthand. */
+  font-variant-ligatures: none;
+  font-feature-settings: 'calt' 0, 'liga' 0;
+}
+.cx .dg-segment {
+  flex-wrap: wrap;
+  border-radius: 16px;
+}
+.cx-mono {
+  font-family: var(--cc-mono);
+  color: var(--cc-text);
+}
+.cx-kind {
+  font: 10px var(--cc-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--cc-muted);
+}
+.cx-muted {
+  color: var(--cc-muted);
+}
+.cx pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Containers */
+.cx-yaml {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cc-border);
+  background: rgba(0, 0, 0, 0.3);
+  font: 11.5px/1.55 var(--cc-mono);
+  color: var(--cc-muted);
+}
+.cx-yaml .is-hot {
+  color: var(--cx-amber);
+}
+.cx-pod {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px dashed color-mix(in srgb, var(--cc-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--cc-accent) 5%, transparent);
+}
+.cx-pod-head,
+.cx-ctr-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cx-ctrs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.cx-ctr {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cc-border);
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 12px;
+  transition:
+    border-color 0.35s,
+    box-shadow 0.35s,
+    opacity 0.35s;
+}
+.cx-state {
+  font: 11.5px var(--cc-mono);
+  color: var(--cc-muted);
+}
+.cx-note,
+.cx-cmd {
+  font: 10.5px var(--cc-mono);
+  color: var(--cc-muted);
+  overflow-wrap: anywhere;
+}
+.cx-ctr.is-none,
+.cx-ctr.is-waiting {
+  opacity: 0.6;
+}
+.cx-ctr.is-running {
+  border-color: color-mix(in srgb, var(--cx-green) 55%, transparent);
+  box-shadow: 0 0 22px -10px var(--cx-green);
+}
+.cx-ctr.is-running .cx-state {
+  color: #9ff0c4;
+}
+.cx-ctr.is-stopping {
+  border-color: color-mix(in srgb, var(--cx-amber) 60%, transparent);
+  box-shadow: 0 0 22px -10px var(--cx-amber);
+}
+.cx-ctr.is-stopping .cx-state {
+  color: #ffdcae;
+}
+.cx-ctr.is-done {
+  border-style: dashed;
+}
+.cx-ctr.is-failed {
+  border-color: rgba(255, 107, 125, 0.6);
+  background: rgba(255, 107, 125, 0.07);
+  box-shadow: 0 0 22px -10px var(--cx-bad);
+}
+.cx-ctr.is-failed .cx-state {
+  color: #ff9aa6;
+}
+.cx-shipped {
+  display: grid;
+  gap: 3px;
+  min-height: 92px;
+  align-content: start;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.3);
+  font: 11px var(--cc-mono);
+}
+.cx-shipped .is-ok {
+  color: #9ff0c4;
+}
+.cx-shipped .is-lost {
+  color: #ff9aa6;
+  text-decoration: line-through;
+  text-decoration-color: rgba(255, 107, 125, 0.5);
+}
+.cx-events {
+  min-height: 112px;
+}
+.cx-events time {
+  min-width: 3.2em;
+}
+
+/* Init chain */
+.cx-chain {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.cx-step {
+  position: relative;
+}
+.cx-step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: -10px;
+  width: 10px;
+  height: 1px;
+  background: var(--cc-border);
+}
+.cx-conds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font: 11px var(--cc-mono);
+  color: #ff9aa6;
+}
+.cx-conds .is-true {
+  color: #9ff0c4;
+}
+
+/* API requests */
+.cx-cmds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cx-cmds button {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cc-border);
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--cc-muted);
+  font: 11px var(--cc-mono);
+  cursor: pointer;
+  transition:
+    color 0.2s,
+    border-color 0.2s,
+    background 0.2s;
+}
+.cx-cmds button:hover {
+  color: var(--cc-text);
+}
+.cx-cmds button.is-on {
+  color: var(--cc-text);
+  border-color: color-mix(in srgb, var(--cc-accent) 60%, transparent);
+  background: color-mix(in srgb, var(--cc-accent) 22%, transparent);
+}
+.cx-word {
+  /* Wrap commands at spaces, never after the hyphens in a flag. */
+  white-space: nowrap;
+}
+.cx-term {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cc-border);
+  background: rgba(0, 0, 0, 0.32);
+  font: 11.5px var(--cc-mono);
+  overflow-wrap: anywhere;
+}
+.cx-req {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--cc-accent) 35%, transparent);
+  background: rgba(0, 0, 0, 0.28);
+}
+.cx-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.cx-method {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font: 600 11.5px var(--cc-mono);
+  color: #0b1020;
+  background: #8fb8ff;
+}
+.cx-method.is-post {
+  background: var(--cx-green);
+}
+.cx-method.is-put,
+.cx-method.is-patch {
+  background: var(--cx-amber);
+}
+.cx-method.is-delete {
+  background: var(--cx-bad);
+}
+.cx-path {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 2px;
+  font: 12px var(--cc-mono);
+}
+.cx-seg {
+  display: inline-grid;
+  gap: 2px;
+  padding: 2px 4px 3px;
+  border-radius: 5px;
+  border-bottom: 2px solid;
+  overflow-wrap: anywhere;
+}
+.cx-seg small {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--cc-muted);
+}
+.cx-seg.is-group {
+  color: #8fb8ff;
+  border-color: rgba(143, 184, 255, 0.5);
+}
+.cx-seg.is-ns {
+  color: #c8a8ff;
+  border-color: rgba(200, 168, 255, 0.5);
+}
+.cx-seg.is-res {
+  color: var(--cx-green);
+  border-color: rgba(110, 231, 168, 0.5);
+}
+.cx-seg.is-name {
+  color: var(--cc-text);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+.cx-seg.is-sub {
+  color: var(--cx-amber);
+  border-color: rgba(255, 200, 97, 0.55);
+}
+.cx-seg.is-query {
+  color: var(--cc-muted);
+  border-color: var(--cc-border);
+}
+.cx-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+.cx-resp {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.3);
+}
+.cx-resp pre {
+  font: 11px/1.5 var(--cc-mono);
+  color: var(--cc-text);
+}
+.cx-resp .cx-kind {
+  color: #9ff0c4;
+}
+.cx-resp.is-bad .cx-kind {
+  color: #ff9aa6;
+}
+
+/* API versions */
+.cx-lanes {
+  display: grid;
+  gap: 6px;
+}
+.cx-lane {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--cc-border);
+  background: rgba(0, 0, 0, 0.25);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+.cx-lane:hover {
+  border-color: color-mix(in srgb, var(--cc-accent) 40%, transparent);
+}
+.cx-lane.is-mine {
+  border-color: color-mix(in srgb, var(--cc-accent) 70%, transparent);
+  box-shadow: 0 0 20px -10px var(--cc-accent);
+}
+.cx-lane-name {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+.cx-badge {
+  font: 10.5px var(--cc-mono);
+  color: var(--cc-muted);
+}
+.cx-badge.is-served {
+  color: #9ff0c4;
+}
+.cx-badge.is-deprecated {
+  color: #ffdcae;
+}
+.cx-badge.is-removed {
+  color: #ff9aa6;
+}
+.cx-track {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.cx-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 4px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--cc-accent) 55%, transparent), color-mix(in srgb, var(--cx-green) 45%, transparent));
+}
+.cx-now {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: #fff;
+  box-shadow: 0 0 8px #fff;
+}
+.cx-slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.cx-slider input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--cc-accent);
+}
+.cx-warn {
+  color: #ffdcae;
+}
+.cx .wl-status > span {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .cx-ctrs,
+  .cx-chain {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cx-step:not(:last-child)::after {
+    top: auto;
+    bottom: -10px;
+    left: 50%;
+    right: auto;
+    width: 1px;
+    height: 10px;
+  }
+}

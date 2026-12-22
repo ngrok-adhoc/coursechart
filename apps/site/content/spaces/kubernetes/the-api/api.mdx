@@ -1,0 +1,151 @@
+---
+title: The Kubernetes API
+summary: Resources, verbs and subresources over HTTP, paging and watching, discovery, and how API versions are born and retired.
+kind: topic
+icon: server
+builds_on: [objects]
+related: [kubectl, control-plane, metadata, informers]
+position: [0, 200]
+sources:
+  - title: The Kubernetes API
+    url: https://kubernetes.io/docs/concepts/overview/kubernetes-api/
+  - title: Kubernetes API Concepts
+    url: https://kubernetes.io/docs/reference/using-api/api-concepts/
+  - title: API Overview
+    url: https://kubernetes.io/docs/reference/using-api/
+  - title: Authorization (request verbs)
+    url: https://kubernetes.io/docs/reference/access-authn-authz/authorization/
+  - title: Kubernetes Deprecation Policy
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-policy/
+  - title: Deprecated API Migration Guide
+    url: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
+  - title: Access Clusters Using the Kubernetes API
+    url: https://kubernetes.io/docs/tasks/administer-cluster/access-cluster-api/
+  - title: Accessing the Kubernetes API from a Pod
+    url: https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/
+  - title: Client Libraries
+    url: https://kubernetes.io/docs/reference/using-api/client-libraries/
+---
+
+Everything in Kubernetes goes through one HTTP API. kubectl, dashboards, CI pipelines, the scheduler, every controller and every kubelet are clients of the same API server, and they all speak the same small set of requests. <Term to="kubernetes/objects">Kubernetes objects</Term> covers what an object looks like, and <Term to="kubernetes/kubectl">kubectl</Term> covers how a request is authenticated, authorized and admitted. This lesson is about the API itself: which requests exist, how clients read a lot of data and follow changes, how they find out what a cluster serves, and how the API changes without breaking them.
+
+## Resources, collections and verbs
+
+The API is built from **resources**. Each kind is served at a path with its group, version and plural name, and the path either names a **collection**, every pod in a namespace, or one object in it:
+
+```text
+/api/v1/namespaces/shop/pods                  # the collection
+/api/v1/namespaces/shop/pods/web-7d9f-x2k4q   # one object
+/api/v1/pods                                  # the collection across all namespaces
+```
+
+A handful of HTTP methods act on those paths. The API server turns each request into a **verb**, and that verb, not the HTTP method, is what <Term to="kubernetes/rbac">RBAC</Term> rules list:
+
+| Request | HTTP | RBAC verb |
+|---|---|---|
+| Read one object | `GET …/pods/web` | `get` |
+| Read a collection | `GET …/pods` | `list` |
+| Follow changes | `GET …/pods?watch=true` | `watch` |
+| Create | `POST …/pods` | `create` |
+| Replace a whole object | `PUT …/pods/web` | `update` |
+| Change some fields | `PATCH …/pods/web` | `patch` |
+| Delete one | `DELETE …/pods/web` | `delete` |
+| Delete many | `DELETE …/pods?labelSelector=…` | `deletecollection` |
+
+`get` and `list` are separate on purpose. A role can be allowed to read a Secret it knows the name of without being able to list every Secret in the namespace.
+
+<Figure title="From command to request" caption="Pick a command and read the request it becomes, segment by segment, with the RBAC verb the API server checks. Switch to -A for the cluster-wide path, and look at scale, status and logs for subresources.">
+  <ApiRequests />
+</Figure>
+
+### Subresources
+
+Some paths go one level deeper than an object. A **subresource** is a separate endpoint on an object with its own permissions:
+
+| Subresource | What it does |
+|---|---|
+| `status` | Lets controllers write `.status` without touching the spec, and stops users from writing status through the main path |
+| `scale` | Reads and sets the replica count of Deployments, ReplicaSets, StatefulSets and scalable custom resources |
+| `log`, `exec`, `attach`, `portforward` | Reach into a running pod through the kubelet |
+| `eviction` | Asks to remove a pod while honouring its PodDisruptionBudget, which is what `kubectl drain` uses |
+| `ephemeralcontainers` | Adds debug containers to a running pod |
+
+Because they're separate, you can grant `patch` on `deployments/scale` to an autoscaler or a CI job without letting it change the image.
+
+## Reading a lot, and following changes
+
+A cluster can have tens of thousands of pods, so the API helps clients read only what they need.
+
+**Selectors run on the server.** `?labelSelector=app=web` and `?fieldSelector=status.phase=Running` filter before anything is sent back. kubectl's `-l` and `--field-selector` add exactly these parameters.
+
+**Lists come in pages.** A client asks for `?limit=500`, and if there are more, the response carries a `continue` token to send with the next request. kubectl does this by itself, 500 at a time. Every page is from the same consistent snapshot. If the client waits too long between pages, that snapshot is no longer available and the server answers `410 Gone`, so the client starts the list again.
+
+**Watches follow changes.** Every list response has a `resourceVersion`. A client that sends it back with `?watch=true` gets a stream with one event per change from that point on: `ADDED`, `MODIFIED` or `DELETED`, each with the whole object. List once, then watch: that's how kubectl's `-w` works, and how every controller keeps its view of the cluster current without polling. What happens when a watch drops, and how controllers cache what they watch, is in <Term to="kubernetes/informers">Informers</Term>.
+
+## Writing without losing changes
+
+Every write returns the stored object with a new `resourceVersion`. A `PUT` carries the resourceVersion the client read, and if someone wrote the object in between, the server refuses with `409 Conflict`, and the client reads it again and retries. <Term to="kubernetes/metadata">Object metadata</Term> walks through that race.
+
+`PATCH` avoids most conflicts by naming only the fields to change. Its `Content-Type` says which kind of patch it is: `application/strategic-merge-patch+json`, `application/merge-patch+json`, `application/json-patch+json`, or `application/apply-patch+yaml` for server-side apply. <Term to="kubernetes/patching">Patching resources</Term> compares them.
+
+Two query parameters work on every write. `?dryRun=All` runs the request through validation and admission and returns the result without storing it, which is what `--dry-run=server` sends. `?fieldManager=name` records who set which fields, which server-side apply uses to detect conflicts between owners.
+
+## Discovery: asking what the cluster serves
+
+Clusters differ. Versions add and retire APIs, and every <Term to="kubernetes/custom-resources">custom resource</Term> adds new ones. So clients don't hard-code the list: they ask. `/api` and `/apis` list every group and version, and each version lists its resources, their short names, whether they're namespaced, and which verbs they support.
+
+```sh
+kubectl api-versions                                 # every group/version the server serves
+kubectl api-resources --api-group=apps -o wide       # resources in one group, with their verbs
+kubectl get --raw /apis/apps/v1 | jq '.resources[].name'
+```
+
+The API server also publishes an **OpenAPI** schema for every type at `/openapi/v3`. kubectl uses it for `kubectl explain` and for client-side validation, and code generators use it to build typed clients.
+
+## How the API changes over time
+
+Each version of a type carries a stability level in its name:
+
+| Level | Example | Promise |
+|---|---|---|
+| Alpha | `v1alpha1` | Off by default. May change or disappear in any release |
+| Beta | `v1beta1` | Since 1.24, new beta APIs are off by default too. Served for at least 9 months or 3 releases after it's deprecated |
+| Stable | `v1` | Never removed within Kubernetes 1.x |
+
+One object can be served through several versions at once. The API server stores it once and converts it on the way in and out, so retiring an old version doesn't touch the stored data. It breaks the clients and manifests that still use the old version, which is why upgrades go wrong in surprising places: a Helm chart, a CI script or an operator that still says `extensions/v1beta1`.
+
+<Figure title="Which apiVersions a release serves" caption="Pick a kind and drag through releases. The bar shows when each apiVersion is served, and the terminal shows what kubectl apply says for the one you picked. Try Ingress with extensions/v1beta1 on v1.21 and v1.22.">
+  <ApiVersions />
+</Figure>
+
+Since 1.19 the API server tells you when you use a deprecated version. kubectl prints the warning, and the server counts every such request:
+
+```text
+Warning: batch/v1beta1 CronJob is deprecated in v1.21+, unavailable in v1.25+; use batch/v1 CronJob
+```
+
+```sh
+kubectl get --raw /metrics | grep apiserver_requested_deprecated_apis
+```
+
+Read the migration guide for your next release before you upgrade, and change manifests while both versions are still served.
+
+## Calling the API yourself
+
+You rarely need to, but it's all plain HTTPS with a bearer token or client certificate. The easiest way from a laptop is `kubectl proxy`, which adds your credentials for you; <Term to="kubernetes/port-forward">Port-forward and proxy</Term> shows how. From inside a pod, the API server is at `https://kubernetes.default.svc`, and the pod's service account token and the cluster's CA certificate are mounted at `/var/run/secrets/kubernetes.io/serviceaccount/`:
+
+```sh
+SA=/var/run/secrets/kubernetes.io/serviceaccount
+curl --cacert $SA/ca.crt -H "Authorization: Bearer $(cat $SA/token)" \
+  https://kubernetes.default.svc/api/v1/namespaces/$(cat $SA/namespace)/pods
+```
+
+That request is only allowed if RBAC grants the service account `list` on pods. For real programs, use a client library. Kubernetes maintains official ones for Go (client-go, which kubectl and the control plane use), Python, Java, JavaScript, C# and more, and they handle discovery, paging, watching and retries for you.
+
+## Key takeaways
+
+- Every client speaks the same HTTP API. Paths name a collection or one object, and the API server maps each request to a verb: get, list, watch, create, update, patch, delete or deletecollection.
+- RBAC rules use those verbs, and subresources such as `status`, `scale`, `log` and `exec` have permissions of their own.
+- Selectors filter on the server, lists come in pages of 500 from kubectl, and a list's resourceVersion starts a watch.
+- Discovery and OpenAPI tell clients what this cluster serves, including custom resources.
+- Stable versions stay. Beta versions are retired after a deprecation period, and objects survive while old manifests break. Watch the warnings.

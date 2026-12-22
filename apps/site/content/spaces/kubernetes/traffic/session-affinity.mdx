@@ -66,11 +66,14 @@ A proxy that reads HTTP can do better. On the first response it sets a cookie th
 The Ingress API has no field for this, so each controller offers it through its own annotations. The Gateway API has a design for it, still experimental: since v1.7, `sessionPersistence` lives on an `XBackend` resource that a route's `backendRefs` point at, instead of on the route itself. The shape may still change between releases.
 
 ```yaml
-kind: XBackend                 # experimental channel, gateway.networking.x-k8s.io
+apiVersion: gateway.networking.x-k8s.io/v1alpha1   # experimental channel
+kind: XBackend
 metadata:
   name: web
 spec:
   type: EndpointSelector
+  port:
+    number: 8080               # the pods' port; the route's backendRef then sets no port
   endpointSelector:
     matchLabels:
       app: web

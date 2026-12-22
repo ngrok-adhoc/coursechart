@@ -1,21 +1,118 @@
 ---
 title: Init containers
-summary: Containers that run to completion before a pod's main containers start.
+summary: Containers that run to completion, one at a time, before a pod's app containers start.
 kind: detail
 icon: rotate-ccw
 builds_on: [pods]
 group: pods
 position: [-150, -10]
 optional: true
+sources:
+  - title: Init Containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+  - title: Configure Pod Initialization
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-initialization/
+  - title: Debug Init Containers
+    url: https://kubernetes.io/docs/tasks/debug/debug-application/debug-init-containers/
+  - title: Pod Lifecycle
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+  - title: Effective Pod requests and limits
+    url: https://kubernetes.io/docs/concepts/resource-management/effective-pod-requests-limits/
 ---
 
-An **init container** runs before the app containers in a pod, one at a time, and each must exit successfully before the next starts.
+Some work has to happen before your app starts: wait until the database answers, run a schema migration, fetch a config file, fix the permissions on a volume. You could put all of that in the app's entrypoint script. **Init containers** give it its own step instead. They run before the app containers in the same <Term to="kubernetes/pods">pod</Term>, one at a time, and each must exit successfully before the next one starts.
 
-Use them to wait for a dependency, run a migration, or fetch config into a shared volume:
+Because they're separate containers, they can use a different image from the app. A migration tool, `git`, or a debugging shell doesn't have to ship in the production image, which keeps that image small and with less to attack.
+
+## How they run
+
+You list init containers under `initContainers`, next to the usual `containers`:
 
 ```yaml
-initContainers:
-  - name: wait-for-db
-    image: busybox
-    command: ['sh', '-c', 'until nc -z db 5432; do sleep 1; done']
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web
+spec:
+  initContainers:
+    - name: wait-for-db
+      image: busybox:1.36
+      command: ["sh", "-c", "until nc -z postgres 5432; do echo waiting; sleep 2; done"]
+    - name: migrate
+      image: acme/web:2.4
+      command: ["./manage", "migrate"]
+      envFrom:
+        - secretRef:
+            name: db-credentials
+  containers:
+    - name: web
+      image: acme/web:2.4
 ```
+
+Once the pod's network and volumes are ready, the kubelet runs the init containers in the order they're listed:
+
+1. It starts `wait-for-db` and waits for it to exit. Exit code 0 means move on.
+2. It starts `migrate`. If that exits non-zero, the kubelet restarts it, with the same growing back-off as a crashing app container: 10 seconds, then 20, 40, and on up to five minutes. A pod with `restartPolicy: Never` is marked `Failed` instead.
+3. When every init container has succeeded, the pod's `Initialized` condition turns `True` and the app containers start, all together.
+
+Until then the pod's phase is `Pending`, and `kubectl get pods` shows how far it got:
+
+| STATUS | Means |
+|---|---|
+| `Init:0/2` | Running the first of two init containers |
+| `Init:1/2` | The first succeeded, the second is running |
+| `Init:Error` | An init container just exited non-zero |
+| `Init:CrashLoopBackOff` | It keeps failing, and the kubelet waits longer between tries |
+| `PodInitializing` | Every init container succeeded and the app containers are starting |
+
+<Figure title="Two init containers, then the app" caption="Create the pod with postgres down and watch it wait at Init:0/2. Tick postgres is up, then watch the migration fail into Init:CrashLoopBackOff until you make it idempotent.">
+  <InitSequence />
+</Figure>
+
+## Write them to run twice
+
+An init container can run more than once for the same pod. The kubelet retries it after a failure, and runs every init container again if the pod's sandbox is restarted. So init work must be **idempotent**: running it a second time must do no harm. A migration should skip steps already applied, and anything that writes into an `emptyDir` should expect the file to exist already.
+
+Init containers have all the fields of app containers, with a few limits. Regular init containers can't have `lifecycle` hooks or probes, since their only job is to finish. Ports they declare don't show up behind a <Term to="kubernetes/services">Service</Term>. And while a waiting loop like `wait-for-db` above is fine, it waits forever by default. If that's not what you want, give the loop its own timeout.
+
+## Init containers and resources
+
+Init containers run one at a time and finish before the app starts, so their requests aren't added to the app's. The pod requests enough to run its largest init container, or its app containers, whichever is bigger:
+
+| Container | CPU request |
+|---|---|
+| `wait-for-db` | 10m |
+| `migrate` | 1 |
+| `web` | 250m |
+| **The pod's request** | **1**, the largest init container, because it's more than the app's 250m |
+
+The node keeps that full amount reserved for the pod even after initialization, so a heavy init step makes every copy of the pod harder to place. Keep init containers' requests realistic.
+
+## Debugging a stuck init container
+
+A pod stuck in `Init:` is debugged like any other, with one extra flag: name the init container.
+
+```sh
+kubectl describe pod web                  # Init Containers: shows each one's State and Last State
+kubectl logs web -c wait-for-db           # what the first init container printed
+kubectl logs web -c migrate --previous    # the run before the current retry
+```
+
+<Term to="kubernetes/debugging">Debugging</Term> covers reading events, exit codes and logs in general.
+
+## Init container, sidecar or startup logic?
+
+| Need | Use |
+|---|---|
+| A step that must finish before the app starts | An init container |
+| A helper that runs beside the app for its whole life | A <Term to="kubernetes/sidecar-containers">sidecar</Term>, which is an init container with `restartPolicy: Always` |
+| Waiting for something the app could retry on its own, such as a database connection | Often better in the app, so it also copes when the database drops later |
+| Holding back traffic until the app has warmed up | A readiness or startup probe |
+
+## Key takeaways
+
+- Init containers run one at a time, in order, and each must exit 0 before the next starts. The app starts only after all of them.
+- A failing init container is retried with back-off. The pod stays `Pending`, showing `Init:N/M` or `Init:CrashLoopBackOff`.
+- Init containers can run more than once, so their work must be idempotent.
+- They can use other images and secrets than the app, which keeps tools out of the app's image.
+- The pod requests the larger of its biggest init container and its app containers, and keeps that reserved.

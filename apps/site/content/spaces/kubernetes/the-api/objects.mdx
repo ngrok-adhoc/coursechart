@@ -54,15 +54,7 @@ A few types break the pattern. A ConfigMap or a Secret has `data` instead of `sp
 
 Groups let Kubernetes grow without one giant API. Versions let a type change shape over time: a new type usually starts as `v1alpha1`, moves to `v1beta1`, and settles at `v1`, where Kubernetes promises not to break it. The API server can serve one object through several versions at once and converts between them, because all of them are views of the same stored data.
 
-Each kind is served as a **resource**: a lowercase plural name in a URL. The path tells you the group, the version, the namespace and the name:
-
-```text
-/api/v1/namespaces/shop/pods/web-7f9c-x2k4q     # core group
-/apis/apps/v1/namespaces/shop/deployments/web   # apps group
-/apis/apps/v1/deployments                       # every namespace
-```
-
-You rarely type those paths, but `kubectl` builds exactly these requests. Two commands answer most questions about what a cluster serves:
+Each kind is served as a **resource**: a lowercase plural name in a URL, such as `pods` or `deployments`. How those URLs, verbs and versions work is the subject of <Term to="kubernetes/api">The Kubernetes API</Term>. Two commands answer most questions about what a cluster serves:
 
 ```sh
 kubectl api-resources                    # every kind, its group, short name and scope

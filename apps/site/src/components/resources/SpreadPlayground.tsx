@@ -50,14 +50,14 @@ function judge(pods: Pod[], o: Opts): Record<string, Verdict> {
 }
 
 /** Picks a node for one pod, or explains why none fits, in the words of a FailedScheduling event. */
-function place(pods: Pod[], o: Opts): { node: string; verdicts: Record<string, Verdict> } | { why: string; verdicts: Record<string, Verdict> } {
+function place(pods: Pod[], o: Opts): { node: string } | { why: string } {
   const v = judge(pods, o)
   const fits = NODES.filter((n) => v[n.name].ok)
   if (!fits.length) {
     const spread = NODES.filter((n) => !v[n.name].ok && (v[n.name] as { reason: string }).reason.startsWith('skew')).length
     const cpu = NODES.length - spread
     const parts = [cpu && `${cpu} Insufficient cpu`, spread && `${spread} node(s) didn't match pod topology spread constraints`].filter(Boolean)
-    return { why: `0/${NODES.length} nodes are available: ${parts.join(', ')}.`, verdicts: v }
+    return { why: `0/${NODES.length} nodes are available: ${parts.join(', ')}.` }
   }
   // Lowest skew wins; ties go to the node with fewer pods, as other scoring would usually decide.
   const load = (n: string) => pods.filter((p) => p.node === n).length
@@ -67,7 +67,7 @@ function place(pods: Pod[], o: Opts): { node: string; verdicts: Record<string, V
     if (sa !== sb) return sb < sa ? b : a
     return load(b.name) < load(a.name) ? b : a
   })
-  return { node: best.name, verdicts: v }
+  return { node: best.name }
 }
 
 /**
@@ -81,26 +81,24 @@ export function SpreadPlayground() {
   const [full, setFull] = useState(false)
   const [pods, setPods] = useState<Pod[]>([])
   const [pending, setPending] = useState<{ id: string; why: string }[]>([])
-  const [verdicts, setVerdicts] = useState<Record<string, Verdict> | null>(null)
 
   const opts: Opts = { key, maxSkew, when, full }
   const { counts, min } = countsFor(pods, key)
   const capacity = (node: string) => capacityOf(node, full)
+  // What the scheduler would decide for the next replica, so each node shows the skew it would create.
+  const verdicts = judge(pods, opts)
 
   /** Schedules the queued pods in order against the given settings; whatever doesn't fit stays Pending. */
   const run = (startPods: Pod[], queue: { id: string; why: string }[], o: Opts) => {
     let placed = startPods
     const still: { id: string; why: string }[] = []
-    let last: Record<string, Verdict> | null = null
     for (const q of queue) {
       const r = place(placed, o)
-      last = r.verdicts
       if ('node' in r) placed = [...placed, { id: q.id, node: r.node }]
       else still.push({ id: q.id, why: r.why })
     }
     setPods(placed)
     setPending(still)
-    setVerdicts(last)
   }
 
   const add = () => run(pods, [...pending, { id: suffix(), why: '' }], opts)
@@ -110,16 +108,12 @@ export function SpreadPlayground() {
     if (!victim) return
     const rest = pods.filter((x) => x.id !== victim.id)
     if (pending.length) run(rest, pending, opts)
-    else {
-      setPods(rest)
-      setVerdicts(null)
-    }
+    else setPods(rest)
   }
 
   const reset = () => {
     setPods([])
     setPending([])
-    setVerdicts(null)
   }
 
   /** Applies a settings change; pods already placed stay put, and Pending ones get another try. */
@@ -130,7 +124,6 @@ export function SpreadPlayground() {
     setWhen(o.when)
     setFull(o.full)
     if (pending.length) run(pods, pending, o)
-    else setVerdicts(null)
   }
 
   return (
@@ -158,10 +151,10 @@ export function SpreadPlayground() {
             </header>
             <div className="res-zone-nodes">
               {NODES.filter((n) => n.zone === zone).map((n) => {
-                const v = verdicts?.[n.name]
+                const v = verdicts[n.name]
                 const here = pods.filter((p) => p.node === n.name)
                 return (
-                  <div key={n.name} className={`res-znode${v ? (v.ok ? ' is-fit' : ' is-out') : ''}`}>
+                  <div key={n.name} className={`res-znode${v.ok ? ' is-fit' : ' is-out'}`}>
                     <div className="res-znode-head">
                       <span className="res-mono">{n.name}</span>
                       {key === 'hostname' && <span className={`res-tag${counts[n.name] === min ? ' is-accent' : ''}`}>{counts[n.name]}</span>}
@@ -175,7 +168,7 @@ export function SpreadPlayground() {
                         </span>
                       ))}
                     </div>
-                    <div className="res-znode-verdict">{v ? v.ok ? <span className="is-good">skew {v.skew}</span> : <span className="is-bad">{v.reason}</span> : ' '}</div>
+                    <div className="res-znode-verdict">{v.ok ? <span className="is-good">next pod: skew {v.skew}</span> : <span className="is-bad">{v.reason}</span>}</div>
                   </div>
                 )
               })}

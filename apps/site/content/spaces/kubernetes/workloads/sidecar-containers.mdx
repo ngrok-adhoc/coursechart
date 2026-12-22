@@ -1,6 +1,6 @@
 ---
 title: Sidecar containers
-summary: Helper containers that run alongside the main one for the pod's whole life.
+summary: Helper containers that start before the app, run beside it for the pod's whole life, and stop after it.
 kind: detail
 icon: panel-right-open
 builds_on: [pods]
@@ -8,15 +8,122 @@ related: [init-containers]
 group: pods
 position: [150, -10]
 optional: true
+sources:
+  - title: Sidecar Containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
+  - title: Adopting Sidecar Containers
+    url: https://kubernetes.io/docs/tutorials/configuration/pod-sidecar-containers/
+  - title: Init Containers
+    url: https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+  - title: Termination of Pods
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/
+  - title: Effective Pod requests and limits
+    url: https://kubernetes.io/docs/concepts/resource-management/effective-pod-requests-limits/
+  - title: "Kubernetes v1.28: Introducing native sidecar containers"
+    url: https://kubernetes.io/blog/2023/08/25/native-sidecar-containers/
 ---
 
-A **sidecar** runs next to the app container in the same pod, sharing its network and volumes. Common sidecars ship logs, refresh certificates or proxy traffic for a service mesh.
+A **sidecar** is a helper container that runs next to your app in the same <Term to="kubernetes/pods">pod</Term>. It shares the pod's network and can share its volumes, so it can do work that belongs to the app without being part of the app's code: ship the log files the app writes, proxy its traffic for a <Term to="kubernetes/service-meshes">service mesh</Term>, refresh a certificate it reads from disk, or sync a config file into a shared volume.
 
-Sidecars are declared under `initContainers` with `restartPolicy: Always`, so they start before the app and keep running beside it:
+For years a sidecar was just a second entry under `containers`, and that mostly worked. It broke at the edges: the start order, Jobs, and shutdown. Since Kubernetes 1.33 sidecars are a stable feature with their own place in the pod spec, and the kubelet starts and stops them around the app.
+
+## Why a second container wasn't enough
+
+All regular containers in a pod are equals. The kubelet starts them together and stops them together, with no order between them. For a helper that's a problem three times over:
+
+- **Starting.** The app can start before its helper is ready. A mesh proxy that isn't up yet means the app's first outgoing requests fail, and a log shipper that isn't running misses the app's first lines.
+- **Finishing.** A <Term to="kubernetes/jobs">Job</Term> is done when its pod finishes, and a pod only finishes when every container has exited. A log shipper never exits on its own, so the Job runs forever. People worked around it with shared files and scripts that killed the helper.
+- **Stopping.** On delete, every container gets SIGTERM at the same moment. If the helper exits first, the app loses it in its last seconds: the final log lines aren't shipped, or the proxy is gone while the app still answers requests.
+
+## Declaring a sidecar
+
+A sidecar is an init container with `restartPolicy: Always`. That one field changes what the init container does: instead of running to completion before the app starts, it starts before the app and keeps running.
 
 ```yaml
-initContainers:
-  - name: log-shipper
-    image: fluent-bit
-    restartPolicy: Always
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      volumes:
+        - name: logs
+          emptyDir: {}
+      initContainers:
+        - name: log-shipper
+          image: fluent/fluent-bit:3.1
+          restartPolicy: Always       # this makes it a sidecar
+          volumeMounts:
+            - name: logs
+              mountPath: /logs
+              readOnly: true
+      containers:
+        - name: web
+          image: acme/web:2.4
+          volumeMounts:
+            - name: logs
+              mountPath: /var/log/web
 ```
+
+Here is what the kubelet does with that pod, compared with the same shipper written as a second container.
+
+<Figure title="Start order and stop order" caption="Start the pod, then delete it, once with a native sidecar and once with a second container. Then switch to a Job and let the app finish. Struck-out lines are the ones the shipper never sent on.">
+  <SidecarOrder />
+</Figure>
+
+## How a sidecar's lifecycle works
+
+**It starts in order.** Init containers start one at a time, in the order they're listed, and a sidecar counts as done with its part of startup once it has *started*: its process is running, or its `startupProbe` has passed if it has one. Then the kubelet moves on to the next init container, and finally to the app. You can mix sidecars and regular <Term to="kubernetes/init-containers">init containers</Term>: an init container listed after a sidecar can already use it, for example to fetch a secret through the mesh proxy.
+
+**It runs on its own.** A sidecar has its own restart loop. If it crashes, the kubelet restarts just that container and the app keeps running. Changing a sidecar's image restarts that container, not the pod.
+
+**It can have probes.** Unlike regular init containers, sidecars accept `startupProbe`, `readinessProbe` and `livenessProbe`. A sidecar's readiness counts toward the pod's `Ready` condition, so a pod whose proxy isn't ready gets no traffic from its <Term to="kubernetes/services">Service</Term>.
+
+**It doesn't keep a Job alive.** When every regular container has finished, the kubelet stops the sidecars, and the pod can complete. The sidecar's own exit code, often 143 from SIGTERM, doesn't count.
+
+**It stops last.** On delete, the kubelet sends SIGTERM to the app containers first and waits for them to exit. Only then does it stop the sidecars, in the reverse of the order they're listed, so a sidecar that another sidecar depends on outlives it.
+
+All of that shutdown still fits inside one `terminationGracePeriodSeconds`. If the app uses most of it, the sidecars get SIGTERM late and may be killed before they've flushed anything. <Term to="kubernetes/graceful-shutdown">Graceful shutdown</Term> covers how to size the grace period.
+
+| | Second container | Native sidecar |
+|---|---|---|
+| Declared in | `containers` | `initContainers`, with `restartPolicy: Always` |
+| Starts | Together with the app, no order | Before the app, in list order |
+| Crash | Restarted per the pod's `restartPolicy` | Always restarted on its own |
+| Probes | All | All |
+| In a Job | Keeps the pod running forever | Stopped once the app finishes |
+| On delete | SIGTERM at the same time as the app | SIGTERM after the app has exited |
+
+## Sidecars and resources
+
+The scheduler places a pod by what it requests as a whole. Sidecars run for the pod's whole life, so their requests are added to the app's, like any other long-running container.
+
+Order matters for one subtle reason. While a regular init container runs, the sidecars listed *before* it are already running, so the pod has to fit both at once. The pod's request is the largest of these moments:
+
+| Moment | Running at once | CPU requested |
+|---|---|---|
+| Init container `migrate` (500m), after sidecar `proxy` (100m) | `proxy` + `migrate` | 600m |
+| App running | `proxy` + `web` (250m) | 350m |
+| **Pod's request** | the larger of the two | **600m** |
+
+List `migrate` before `proxy` and the first moment needs only 500m.
+
+## When to use one
+
+Reach for a sidecar when a helper must share the app's network namespace or files and must live exactly as long as each copy of the app: per-pod proxies, log shippers that read files, credential refreshers. Don't use one to run a second service that happens to be related. If two parts scale or fail independently, they belong in separate pods, and a helper that serves every pod on a node, such as a node-wide log collector, is better as a <Term to="kubernetes/daemonsets">DaemonSet</Term>.
+
+## Key takeaways
+
+- A sidecar is an init container with `restartPolicy: Always`. It starts before the app and keeps running.
+- The kubelet stops sidecars after every app container has exited, in reverse order, so they can finish the app's last work.
+- Sidecars don't keep a Job's pod alive, and their exit codes at shutdown are ignored.
+- Sidecars accept probes, and their readiness counts toward the pod's.
+- Their requests add to the app's, and an init container listed after a sidecar has to fit alongside it.

@@ -37,6 +37,7 @@ import * as resources from './components/resources'
 import * as controllers from './components/controllers'
 import * as traffic from './components/traffic'
 import * as storage from './components/storage'
+import * as core from './components/core'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -74,6 +75,7 @@ createRoot(document.getElementById('root')!).render(
         ...controllers,
         ...traffic,
         ...storage,
+        ...core,
       }}
       storageKey="coursechart-site:progress"
     />
