@@ -518,14 +518,12 @@
   text-transform: uppercase;
 }
 .cc-sidebar-label,
-.cc-chapter-text,
-.cc-outline {
+.cc-chapter-text {
   opacity: 0;
   transition: opacity 0.2s;
 }
 .cc-sidebar.is-open .cc-sidebar-label,
-.cc-sidebar.is-open .cc-chapter-text,
-.cc-sidebar.is-open .cc-outline {
+.cc-sidebar.is-open .cc-chapter-text {
   opacity: 1;
   transition-delay: 0.12s;
 }
@@ -613,80 +611,6 @@
 .cc-orb.is-complete .cc-orb-mark {
   color: currentColor;
 }
-.cc-outline {
-  position: relative;
-  margin: 0;
-  padding: 6px 0 6px 0;
-  list-style: none;
-  overflow: hidden;
-}
-.cc-outline::before {
-  content: '';
-  position: absolute;
-  left: 24px;
-  top: 14px;
-  bottom: 14px;
-  width: 1px;
-  background: linear-gradient(var(--cc-space-accent), transparent);
-  opacity: 0.35;
-}
-.cc-outline-topic {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 6px 10px 6px 20px;
-  border-radius: 10px;
-  white-space: nowrap;
-  color: var(--cc-text) !important;
-  font-size: 13px !important;
-  transition: background 0.2s;
-}
-.cc-outline-topic:hover {
-  background: rgba(150, 175, 255, 0.07) !important;
-}
-.cc-outline-topic.is-selected {
-  background: color-mix(in srgb, var(--cc-space-accent) 16%, transparent) !important;
-}
-.cc-outline-topic small {
-  margin-left: auto;
-  font-family: var(--cc-mono);
-  font-size: 9px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--cc-muted);
-}
-.cc-outline-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cc-outline-dot {
-  position: relative;
-  flex: none;
-  width: 9px;
-  height: 9px;
-  transform: rotate(45deg);
-  border: 1px solid var(--cc-space-accent);
-  background: var(--cc-bg);
-}
-.cc-outline-topic.is-optional .cc-outline-dot {
-  border-style: dashed;
-}
-.cc-outline-topic--completed .cc-outline-dot {
-  background: var(--cc-space-accent);
-  box-shadow: 0 0 8px var(--cc-space-accent);
-}
-.cc-outline-topic--next .cc-outline-dot {
-  box-shadow: 0 0 8px -1px var(--cc-space-accent);
-}
-.cc-outline-topic--further {
-  color: var(--cc-muted) !important;
-}
-.cc-outline-topic--further .cc-outline-dot {
-  border-color: var(--cc-muted);
-  opacity: 0.6;
-}
-
 /* The course at the top of the chapter list. It goes back to the course menu, like All courses at the bottom. */
 .cc-course-head {
   display: flex;
@@ -1805,9 +1729,6 @@
   }
   .cc-chapter-head {
     min-height: 48px;
-  }
-  .cc-outline-topic {
-    min-height: 42px;
   }
   .cc-sidebar.is-open .cc-sidebar-legend {
     display: grid;
