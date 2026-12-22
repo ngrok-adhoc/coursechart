@@ -4,14 +4,13 @@ import { useCompact } from '../compact'
 import { useCoursechart } from '../context'
 import { Legend } from '../map/Legend'
 import { chapterTopics } from '../chapters'
-import type { Chapter, Space, Topic } from '../types'
-import { monogram, pathOrder, spaceProgress } from './outline'
+import type { Chapter, Space } from '../types'
+import { monogram, spaceProgress } from './outline'
 
 interface ChapterSidebarProps {
   /** The space and chapter the learner is in, or heading to while the map changes. */
   space: Space
   chapter: Chapter
-  selected?: Topic
   /** localStorage key prefix that remembers whether the sidebar is expanded and which chapter groups are closed. */
   storageKey: string
 }
@@ -24,11 +23,11 @@ const chevron = (
 
 /**
  * The current space's chapters, like the chapter list of an FTB Quests book: a rail of chapter icons that
- * expands into chapter groups the learner can fold, with the open chapter's topics listed under it.
+ * expands into chapter groups the learner can fold. Topics are found on each chapter's map, not listed here.
  * The space's name at the top and All courses at the bottom go back to the course menu.
  * On phones it is a button with the space and chapter names that opens the list as a drawer over the map.
  */
-export function ChapterSidebar({ space, chapter, selected, storageKey }: ChapterSidebarProps) {
+export function ChapterSidebar({ space, chapter, storageKey }: ChapterSidebarProps) {
   const { course, stateOf, go: navigate, topic: find } = useCoursechart()
   const compact = useCompact()
   const [pinned, setPinned] = useState(() => localStorage.getItem(storageKey) === 'open')
@@ -72,35 +71,6 @@ export function ChapterSidebar({ space, chapter, selected, storageKey }: Chapter
     return { topics, done: topics.filter((t) => stateOf(t) === 'completed').length }
   }
 
-  const outline = (c: Chapter) => {
-    const { topics } = progressOf(c)
-    // A route keeps its steps in order; other chapters list topics in learning order.
-    const ordered = c.route ? topics : pathOrder(topics)
-    return (
-      <motion.ol
-        className="cc-outline"
-        initial={{ height: 0, opacity: 0 }}
-        animate={{ height: 'auto', opacity: 1 }}
-        exit={{ height: 0, opacity: 0 }}
-        transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-      >
-        {ordered.map((topic, i) => (
-          <li key={topic.id}>
-            <button
-              type="button"
-              className={`cc-outline-topic cc-outline-topic--${stateOf(topic)}${topic.optional ? ' is-optional' : ''}${selected?.id === topic.id ? ' is-selected' : ''}`}
-              onClick={() => go(c.route && topic.space === space.id ? `${space.id}/${c.id}/${topic.id.split('/')[1]}` : topic.id)}
-            >
-              <span className="cc-outline-dot" aria-hidden />
-              <span className="cc-outline-title">{c.route ? (c.links[i].label ?? topic.title) : topic.title}</span>
-              {topic.optional && <small>opt</small>}
-            </button>
-          </li>
-        ))}
-      </motion.ol>
-    )
-  }
-
   const row = (c: Chapter) => {
     const { topics, done } = progressOf(c)
     const active = c.id === chapter.id
@@ -121,7 +91,6 @@ export function ChapterSidebar({ space, chapter, selected, storageKey }: Chapter
             </span>
           </span>
         </button>
-        <AnimatePresence initial={false}>{open && active && outline(c)}</AnimatePresence>
       </li>
     )
   }
@@ -157,9 +126,7 @@ export function ChapterSidebar({ space, chapter, selected, storageKey }: Chapter
           </span>
         </button>
         {single ? (
-          <div className="cc-chapters">
-            <AnimatePresence initial={false}>{open && outline(chapter)}</AnimatePresence>
-          </div>
+          <div className="cc-chapters" />
         ) : (
           <ul className="cc-chapters">
             {ungrouped.map(row)}

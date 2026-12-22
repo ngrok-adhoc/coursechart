@@ -233,7 +233,7 @@ export function Coursechart({ course, components, background: Background = Starf
           <motion.div className="cc-map-layer" style={{ scale: mapScale, opacity: mapOpacity }}>
             <SpaceMap key={shownKey} space={shown} chapter={shownChapter} map={shownMap} camera={cameraRef} node={node} selected={selected} />
           </motion.div>
-          <ChapterSidebar space={goal.space} chapter={goal.chapter} selected={goal.topic} storageKey={`${storageKey}:sidebar`} />
+          <ChapterSidebar space={goal.space} chapter={goal.chapter} storageKey={`${storageKey}:sidebar`} />
           <AnimatePresence mode="wait">
             {menu && <CourseMenu key="menu" lastSpaceId={visitedId} onClose={close} />}
             {selected && <LessonView key={selected.id} topic={topics.get(selected.id)!} chapter={shownChapter} components={components} onToggleComplete={toggle} onClose={close} />}
