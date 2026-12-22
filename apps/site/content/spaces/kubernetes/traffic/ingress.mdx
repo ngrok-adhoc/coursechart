@@ -245,7 +245,7 @@ rules:
         weight: 10
 ```
 
-Each weight is a share of the sum: 90 and 10 send about one request in ten to `web-v2`. Requests carrying the header skip the split, so testers always see the new version.
+Each weight is a share of the sum: 90 and 10 send about one request in ten to `web-v2`. Requests carrying the header skip the split, so testers always see the new version. How to step a canary like this safely, and when to use blue-green or A/B instead, is in <Term to="kubernetes/rollouts">Rollout strategies</Term>.
 
 <Figure title="A weighted canary" caption="Drag the weight and watch requests stream to each version. The observed share settles near the target. Requests with x-canary: true always go to web-v2.">
   <RouteSplit />

@@ -105,7 +105,7 @@ The difference is called **skew**. For each candidate node, the scheduler takes 
 - **`DoNotSchedule`**, the default, makes it a hard rule: the pod stays `Pending`.
 - **`ScheduleAnyway`** makes it a preference: the scheduler favours nodes that reduce the skew, alongside its other scoring, and places the pod regardless.
 
-<Figure title="Spreading across zones" caption="Six nodes in three zones, three pod slots each. Add replicas one at a time and read each node's skew. Then fill up eu-west-1c: it still counts as a zone with zero pods, so with DoNotSchedule and maxSkew 1 the other zones can't take more than one each, and new replicas go Pending. Switch to ScheduleAnyway or maxSkew 2 and they're placed. Remove pods from one zone to see that nothing rebalances.">
+<Figure title="Spreading across zones" caption="Six nodes in three zones, three pod slots each. Add replicas one at a time and read each node's skew. Then fill up eu-west-1c: it can't grow but still counts as a zone, so with DoNotSchedule and maxSkew 1 the other zones can't get more than one pod ahead of it, and new replicas go Pending. Switch to ScheduleAnyway or maxSkew 2 and they're placed. Remove pods from one zone to see that nothing rebalances.">
   <SpreadPlayground />
 </Figure>
 
@@ -122,7 +122,7 @@ Several constraints on one pod are combined with AND, so a common pattern spread
 | `nodeAffinityPolicy` | `Honor`, the default, counts only nodes the pod's node affinity allows. `Ignore` counts all of them |
 | `nodeTaintsPolicy` | `Ignore`, the default, counts tainted nodes too. `Honor` skips nodes with taints the pod doesn't tolerate |
 
-Nodes without the `topologyKey` label are skipped entirely: the pod can't land on them, and pods already there don't count. A node labelled `zone-typo` instead of `zone` is invisible to the constraint.
+Nodes without the `topologyKey` label don't count as a domain, and pods already on them aren't counted. With `DoNotSchedule` the new pod can't land on them either; with `ScheduleAnyway` it can. A node labelled `zone-typo` instead of `zone` is invisible to the constraint.
 
 ### Defaults and anti-affinity
 

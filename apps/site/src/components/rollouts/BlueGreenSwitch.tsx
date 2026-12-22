@@ -67,17 +67,17 @@ export function BlueGreenSwitch() {
     return () => window.clearTimeout(id)
   }, [sim.green])
 
-  // The scale-down delay runs ten times faster than real seconds.
+  // The scale-down delay runs 2.5 times faster than real seconds, which leaves time to read it and roll back.
   useInterval(
     () =>
       setSim((x) => {
         if (x.countdown === null) return x
-        const left = x.countdown - 3
+        const left = x.countdown - 1
         if (left > 0) return { ...x, countdown: left }
         const gone: Color = x.active === 'blue' ? 'green' : 'blue'
         return log({ ...x, countdown: null, [gone]: 'none' }, `scaleDownDelaySeconds passed: ${gone} scaled to 0`)
       }),
-    sim.countdown === null ? null : 300,
+    sim.countdown === null ? null : 400,
   )
 
   const deploy = () => setSim((x) => log({ ...x, green: 'starting' }, 'new template: green ReplicaSet created next to blue, preview Service points at it'))

@@ -60,6 +60,10 @@ kubectl get pods -l 'app in (web,api),tier!=canary'
 kubectl get nodes -l '!node-role.kubernetes.io/control-plane'     # worker nodes only
 ```
 
+<Figure title="What a selector sends" caption="Pick a selector. The matching pods light up, and the terminal shows the query kubectl adds to the request, so only matches come back. The last one asks for a field pods don't support.">
+  <SelectorFilter />
+</Figure>
+
 ## Wait instead of polling
 
 Scripts often loop over `kubectl get` until something is ready. `kubectl wait` does that for you and fails after a timeout:

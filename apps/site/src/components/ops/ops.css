@@ -13,6 +13,11 @@
   --ops-proc: #ffb45a;
   --ops-fs: #c39bff;
 }
+.dg.ops * {
+  /* Commands must show != and >= as typed, not as the font's ligatures. Two classes, so it outranks rules that set the font shorthand. */
+  font-variant-ligatures: none;
+  font-feature-settings: 'calt' 0, 'liga' 0;
+}
 .ops b {
   color: var(--cc-text);
   font-weight: 600;
@@ -1249,4 +1254,85 @@
   .ops-lane-step.is-loop:not(:first-child)::before {
     background: repeating-linear-gradient(180deg, var(--ops-warn) 0 4px, transparent 4px 8px);
   }
+}
+
+/* Selectors */
+.ops-sel-url {
+  color: var(--cc-muted);
+  overflow-wrap: anywhere;
+}
+.ops-sel-url b {
+  color: #ffdcae;
+  font-weight: 500;
+}
+.ops-sel-table {
+  display: grid;
+  gap: 3px;
+  font: 11px var(--cc-mono);
+}
+.ops-sel-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) 5.5em 4.5em;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  color: var(--cc-text);
+}
+.ops-sel-row.is-head {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--cc-muted);
+}
+.ops-sel-row.is-on {
+  border-color: color-mix(in srgb, var(--cc-accent) 50%, transparent);
+  background: color-mix(in srgb, var(--cc-accent) 10%, transparent);
+  box-shadow: 0 0 18px -10px var(--cc-accent);
+}
+.ops-sel-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ops-sel-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.ops-sel-labels > span {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.ops-sel-warn {
+  color: #ffdcae;
+}
+.ops-sel-result {
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: rgba(110, 231, 168, 0.08);
+  font: 11.5px var(--cc-mono);
+  color: #9ff0c4;
+  overflow-wrap: anywhere;
+}
+.ops-sel-result.is-bad {
+  background: rgba(255, 107, 125, 0.08);
+  color: #ff9aa6;
+}
+@media (max-width: 560px) {
+  .ops-sel-row {
+    grid-template-columns: minmax(0, 1fr) 5.5em;
+  }
+  .ops-sel-row > :nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .ops-sel-row > :nth-child(4) {
+    display: none;
+  }
+}
+.ops-sel .ops-term {
+  display: grid;
+  gap: 2px;
 }

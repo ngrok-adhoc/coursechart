@@ -102,7 +102,7 @@ kubectl debug web-7d9f-x2k4q -it --copy-to=web-debug --container=app -- sh
 kubectl debug web-7d9f-x2k4q --copy-to=web-debug --set-image=app=acme/web:2.4-debug
 ```
 
-The copy shares processes between its containers by default, so `ps` shows `/pause` as PID 1 and the app beside it. It also drops the original's labels and probes unless you pass `--keep-labels` or `--keep-liveness`, so <Term to="kubernetes/services">Services</Term> send it no traffic and a failing probe doesn't restart it under you. Nothing owns it, so nothing cleans it up: delete it when you're done.
+The copy shares processes between its containers by default, so `ps` shows `/pause` as PID 1 and the app beside it. It also drops the original's labels and probes unless you pass `--keep-labels`, `--keep-liveness`, `--keep-readiness` or `--keep-startup`, so <Term to="kubernetes/services">Services</Term> send it no traffic and a failing probe doesn't restart it under you. Nothing owns it, so nothing cleans it up: delete it when you're done.
 
 ### A shell on the node
 

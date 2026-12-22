@@ -15,7 +15,7 @@ interface Sim {
   step: number
   aborted: boolean
   inStep: number
-  measurements: { weight: number; rate: number }[]
+  measurements: { weight: number; rate: number; ok: number; total: number }[]
   served: { stable: number; canary: number; errors: number }
   events: LogEntry[]
   nextEvent: number
@@ -35,8 +35,9 @@ function shape(routing: Routing, weight: number) {
     const canary = Math.ceil((weight * total) / 100)
     return { stable: total - canary, canary, share: canary / total }
   }
-  // With weighted routing the stable stack stays at full size and the canary is scaled to roughly match its weight.
-  const replicas = 4
+  // With weighted routing the stable stack stays at full size and the canary is scaled to match its weight, as Argo
+  // Rollouts does with the Rollout's 10 replicas.
+  const replicas = 10
   return { stable: weight === 100 ? 0 : replicas, canary: Math.ceil((weight * replicas) / 100), share: weight / 100 }
 }
 
@@ -82,9 +83,13 @@ export function CanaryRelease() {
         if (x.step < 0 || x.aborted || x.step >= STEPS.length - 1) return x
         const inStep = x.inStep + 1
         if (promotion === 'manual' || inStep < PAUSE) return { ...x, inStep }
-        // One measurement per step, like an AnalysisTemplate querying the canary's success rate.
-        const rate = buggy ? 70 + Math.random() * 6 : 99.2 + Math.random() * 0.7
-        let next: Sim = { ...x, inStep, measurements: [...x.measurements, { weight: STEPS[x.step], rate }] }
+        // One measurement per step, like an AnalysisTemplate querying the canary's success rate since it started. It
+        // counts the requests drawn above, and waits for the first one to reach the canary.
+        const total = x.served.canary
+        if (!total) return { ...x, inStep }
+        const ok = total - x.served.errors
+        const rate = (ok / total) * 100
+        let next: Sim = { ...x, inStep, measurements: [...x.measurements, { weight: STEPS[x.step], rate, ok, total }] }
         if (rate < THRESHOLD) {
           next = log({ ...next, aborted: true }, `analysis failed: success rate ${rate.toFixed(1)}% < ${THRESHOLD}%. Rollout aborted, traffic back to stable`, 'bad')
           return next
@@ -122,7 +127,7 @@ export function CanaryRelease() {
     : done
       ? 'Healthy: web:1.5 fully promoted'
       : started
-        ? `Paused at step ${sim.step + 1} of ${STEPS.length}: ${weight}% to canary${promotion === 'analysis' ? `, measuring (${PAUSE - sim.inStep}s)` : ', waiting for promote'}`
+        ? `Paused at step ${sim.step + 1} of ${STEPS.length}: ${weight}% to canary${promotion === 'analysis' ? (sim.inStep < PAUSE ? `, measuring (${PAUSE - sim.inStep}s)` : ', waiting for canary requests') : ', waiting for promote'}`
         : 'Healthy: 100% on web:1.4'
 
   return (
@@ -181,7 +186,7 @@ export function CanaryRelease() {
           <div className="ro-measures">
             {sim.measurements.map((m, i) => (
               <span key={i} className={m.rate >= THRESHOLD ? 'is-ok' : 'is-bad'}>
-                {m.weight}%: {m.rate.toFixed(1)}%
+                {m.weight}%: {m.rate.toFixed(1)}% <small>({m.ok}/{m.total})</small>
               </span>
             ))}
             {!sim.measurements.length && <span className="ro-sub">No measurements yet</span>}
